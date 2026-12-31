@@ -157,6 +157,59 @@ fn replacing_rule(
                         {"op":"NOT","condition":{"pred":"IS_TOKEN"}}]}},
                 "replaceWith":[{"op":"MODIFY_EVENT","set":{"to":"EXILE"}}]})
         }
+        "EXILE_AS_RESOLVES" => {
+            // The objects are fixed when the effect is created, as `bound:objects`.
+            let spells: Vec<Value> = param("bound:objects")
+                .map(|v| v.as_array().cloned().unwrap_or_else(|| vec![v.clone()]))
+                .unwrap_or_default()
+                .into_iter()
+                .map(|id| json!({"pred":"SAME_AS","ref":"GRANT_SOURCE","grantObject":id}))
+                .collect();
+            let named = param("objects").is_some_and(|v| {
+                matches!(
+                    serde_json::from_value((*v).clone()),
+                    Ok(ObjectSelectorAST::Ref(
+                        ReferenceAST::Bound { .. } | ReferenceAST::Target { .. }
+                    ))
+                )
+            });
+            let then = param("then").map_or(Some(vec![]), |v| {
+                v.as_array().filter(|then| !then.is_empty()).cloned()
+            });
+            let counters = param("entryCounters").map_or(Some(vec![]), |v| {
+                let kinds = v.as_object().filter(|kinds| !kinds.is_empty())?;
+                Some(
+                    kinds
+                        .iter()
+                        .map(|(kind, n)| {
+                            json!({"op":"PUT_COUNTERS","kind":kind,"count":n,
+                                "objects":{"ref":"BOUND","var":"$replacedObject"}})
+                        })
+                        .collect(),
+                )
+            });
+            let (true, Some(then), Some(mut more), true) = (
+                named,
+                then,
+                counters,
+                only(&["objects", "bound:objects", "entryCounters", "then"]),
+            ) else {
+                return refuse(
+                    "it needs objects that are BOUND or a TARGET, and nothing but entryCounters \
+                     and then",
+                );
+            };
+            more.extend(then);
+            let mut with = vec![json!({"op":"MODIFY_EVENT","set":{"to":"EXILE"}})];
+            if !more.is_empty() {
+                with.push(json!({"op":"INSTEAD","instructions":more}));
+            }
+            json!({"kind":"REPLACEMENT","abilityId":"rule",
+                "match":{"event":"ZONE_CHANGE",
+                    "filters":{"from":"STACK","to":"GRAVEYARD","resolving":true},
+                    "affected":{"op":"OR","conditions":spells}},
+                "replaceWith":with})
+        }
         "COUNTERS_PUT" => {
             // Its references are read as in an ability of the source, not as the effect resolves.
             fn resolving(v: &Value) -> bool {
@@ -821,6 +874,11 @@ pub(super) struct Entry {
     copy: Option<(ObjectId, crate::layers::CopiableValues)>,
     /// The changes of the form that was chosen for it (ENTER_AS).
     form: Vec<crate::layers::CopyException>,
+    /// What the moving effect makes of it as it enters (`enterAs`). No copiable value.
+    becomes: Vec<(
+        fineprint_dsl::ability::Layer,
+        crate::layers::LayerModification,
+    )>,
     /// It enters with its back face up.
     transformed: bool,
     /// The chosen values. One chosen in secret comes with the player who chose it.
@@ -840,7 +898,7 @@ pub(super) struct Entry {
     token: bool,
 }
 
-crate::rename::rename_ids!(Entry { copy } keep { form, unpaid, controller, loyalty_reduction, transformed, values, counters, counts, tapped, prepared, begin_day, exile_copied, grants, token });
+crate::rename::rename_ids!(Entry { copy } keep { form, becomes, unpaid, controller, loyalty_reduction, transformed, values, counters, counts, tapped, prepared, begin_day, exile_copied, grants, token });
 
 impl Entry {
     /// Whether no replacement changed how the object enters.
@@ -850,6 +908,7 @@ impl Entry {
             && self.loyalty_reduction == 0
             && self.copy.is_none()
             && self.form.is_empty()
+            && self.becomes.is_empty()
             && !self.transformed
             && !self.tapped
             && !self.prepared
@@ -1514,6 +1573,16 @@ impl World {
                     });
                 }
             }
+        }
+        // CR 113.2c, 614.5. Two instances of one ability are two effects.
+        let mut seen = BTreeMap::<_, u32>::new();
+        for rule in &mut rules {
+            let id = &mut rule.ability.base.ability_id;
+            let n = seen.entry((rule.source, id.clone())).or_default();
+            if *n > 0 {
+                *id = format!("{id}#{n}");
+            }
+            *n += 1;
         }
         rules.extend(self.keyword_rules(event));
         if event == EventKind::Enters {
@@ -3103,6 +3172,7 @@ impl World {
         {
             entry.plan.counters.clone_from(&seed.counters);
             entry.plan.tapped = seed.tapped;
+            entry.plan.becomes.clone_from(&seed.becomes);
         }
         entry.plan.tapped |= self.play.stack_enters_tapped.contains(&object);
         // The spell or activated ability supplies the initial status.
@@ -3242,6 +3312,7 @@ impl World {
             projected.install_entry_copy(entrant, values)?;
         }
         projected.install_entry_form(entrant, &plan.form)?;
+        projected.install_entry_changes(entrant, &plan.becomes)?;
         // CR 613.7d. The static abilities of the entrant need its timestamp, as they will when it
         // has entered.
         for id in projected.permanents.ids() {
@@ -4399,6 +4470,42 @@ impl World {
         Ok(())
     }
 
+    /// CR 611.2c, 614.12. Makes `id` what the effect that moved it says from its entry on.
+    fn install_entry_changes(
+        &mut self,
+        id: ObjectId,
+        changes: &[(
+            fineprint_dsl::ability::Layer,
+            crate::layers::LayerModification,
+        )],
+    ) -> Result<(), Interrupt> {
+        for (layer, modification) in changes {
+            let controller = self
+                .permanents
+                .get(id)
+                .ok_or_else(|| failure("missing entrant".into()))?
+                .controller();
+            let timestamp = self
+                .game
+                .stamp_resolved_effect()
+                .map_err(|e| failure(e.to_string()))?;
+            let effect = crate::layers::ContinuousEffect {
+                source: Some(id),
+                controller,
+                timestamp,
+                layer: *layer,
+                is_cda: false,
+                origin: crate::layers::EffectOrigin::Resolved,
+                affected: crate::layers::Affected::Objects([id].into()),
+                modification: modification.clone(),
+            };
+            self.game
+                .register_effect(effect, None)
+                .map_err(|e| failure(e.to_string()))?;
+        }
+        Ok(())
+    }
+
     /// Repeats in this planning world the departures of the permanents `held` that have left the
     /// live world, so that no later token of the batch sees or uses them (CR 614.13a).
     fn mirror_departures(&mut self, live: &World, held: &[ObjectId]) -> Result<(), Interrupt> {
@@ -4681,6 +4788,7 @@ impl World {
             }
         }
         self.install_entry_form(id, &plan.form)?;
+        self.install_entry_changes(id, &plan.becomes)?;
         // CR 614.12, 732.1. Commit the designation only if the
         // permanent entered. Simultaneous entries cannot restart day.
         if plan.begin_day {

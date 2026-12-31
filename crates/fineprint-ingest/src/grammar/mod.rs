@@ -234,6 +234,7 @@ impl ParsedAbility {
                 "native.action.learn"
                     | "native.copy.cast_copy_of_card"
                     | "native.action.open_a_venue"
+                    | "native.action.foretell"
                     | "native.action.plot"
                     | "native.action.roll_to_visit_your_venues"
                     | "native.action.travel"

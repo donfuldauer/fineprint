@@ -30,7 +30,7 @@ use super::silent_shapes::{silent, silent_face};
 use super::tokens::{check_copy, compiled_token_card};
 use crate::choice::{DefinitionError, Interrupt};
 use crate::effects::{
-    check_modifiers, copy_exceptions, destination, inline_template, never_returns,
+    check_modifiers, copy_exceptions, destination, freeze_size, inline_template, never_returns,
 };
 use crate::layers::statics::{check_resolved, check_static, defines_only_itself, granted_keyword};
 use fineprint_dsl::ability::{
@@ -159,7 +159,8 @@ fn build(map: &Map<String, Value>) -> Result<Vec<Value>, Interrupt> {
             check_copy(&exceptions)?;
         }
         Some("CREATE_COPY_TOKEN") if !of_paradigm(map) => {
-            if let Some(except) = member(map, "except") {
+            if let Some(mut except) = member(map, "except") {
+                freeze_size("CREATE_COPY_TOKEN except", &mut except, |_| Ok(0))?;
                 check_copy(&copy_exceptions(&except)?)?;
                 if let Some(Value::Array(abilities)) = except.get("compiledAbilities") {
                     return Ok(abilities.clone());

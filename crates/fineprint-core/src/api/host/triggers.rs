@@ -878,16 +878,8 @@ impl PlacementEnv for World {
         bind_fields(&mut ctx, &t.bindings);
         self.install_links(&mut ctx);
         s.filter(|s| s.min <= s.max).map_or_else(Vec::new, |s| {
-            let candidates = self.candidates(&ctx, s);
-            if s.per_opponent == Some(true)
-                && s.min > 0
-                && self.controller_groups(&candidates, None).len()
-                    != self.opponent_target_count(t.controller)
-            {
-                vec![]
-            } else {
-                candidates
-            }
+            // CR 603.3d. With `perOpponent` only the opponents who have a target count.
+            self.candidates(&ctx, s)
         })
     }
     fn announce_x(
@@ -1840,10 +1832,19 @@ impl World {
     }
 
     /// Whether an effect of its own gives the card `id` in a graveyard an ability there
-    /// (CR 113.6b, 702.178b).
+    /// (CR 113.6b, 702.178b), or an effect gives the exiled card `id` a triggered ability.
     fn has_graveyard_grant(&self, id: ObjectId) -> bool {
         use crate::layers::{Affected, LayerModification};
         let zone = self.zones.object(id).map(|o| o.zone);
+        if zone == Some(ZoneId::Exile) {
+            return self.game.effects().iter().any(|(_, e)| {
+                matches!(&e.affected, Affected::Objects(ids) if ids.contains(&id))
+                    && matches!(
+                        e.modification,
+                        LayerModification::AddAbility(AbilityAST::Triggered(_))
+                    )
+            });
+        }
         matches!(zone, Some(ZoneId::Graveyard(_)))
             && self.game.effects().iter().any(|(_, e)| {
                 e.source == Some(id)
@@ -1852,7 +1853,7 @@ impl World {
             })
     }
 
-    /// The card `id` in a graveyard after the layers, if [`World::has_graveyard_grant`].
+    /// The card `id` in a graveyard or in exile after the layers, if [`World::has_graveyard_grant`].
     fn graveyard_view(&self, id: ObjectId) -> Option<crate::layers::Evaluated> {
         self.has_graveyard_grant(id)
             .then(|| Board::of(self).live_value(id))

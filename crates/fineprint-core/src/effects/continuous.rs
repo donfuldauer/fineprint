@@ -22,12 +22,15 @@ use fineprint_dsl::ability::{
     StepId, TargetSlotAST, Trigger, TriggeredAbilityAST,
 };
 use fineprint_dsl::effect::{DurationAST, Instruction};
-use fineprint_dsl::expr::{Cmp, ObjectSelectorAST, PredicateAST, ValueExpressionAST, Zone};
+use fineprint_dsl::expr::{
+    Cmp, ObjectSelectorAST, PredicateAST, ReferenceAST, ValueExpressionAST, Zone,
+};
 
 use super::flow::FlowHost;
 use super::state::StateHost;
 use super::{
-    EffectHost, broken, env, first_player, interp_err, objects_of, players_of, wrong_family,
+    EffectHost, broken, env, first_player, interp_err, objects_of, players_of, value_of,
+    wrong_family,
 };
 use crate::choice::definition_errors;
 use crate::choice::{ChoiceContext, ChoiceError, Interrupt};
@@ -731,6 +734,13 @@ fn delayed_ability(
     }
 }
 
+/// The numbers that are read from what the current resolution did.
+const LIVE_NUMBERS: [&str; 3] = [
+    "resolution.lifeLostThisWay",
+    "resolution.excessDamage",
+    "resolution.excessDamage.creature",
+];
+
 /// CREATE_DELAYED_TRIGGER (CR 603.7, 603.7a, 603.7b, 603.7c, 603.7d, 603.7e): the captured
 /// objects and players are fixed now, objects by their current ids, and never re-resolved
 /// (CR 603.7c, CR 400.7). Capture naming: the first one under `name`, the k-th (k >= 1) under
@@ -751,6 +761,16 @@ fn create_delayed<H: ContinuousHost>(
         .ok_or_else(|| broken("CREATE_DELAYED_TRIGGER needs a source"))?;
     let mut captured = BTreeMap::new();
     for (name, sel) in captures.into_iter().flatten() {
+        // CR 400.7f. An Aura that went to the graveyard with what it enchanted is the card there.
+        if *sel == ObjectSelectorAST::Ref(ReferenceAST::SelfRef)
+            && let Some([Referent::Object(aura)]) = ctx
+                .bindings
+                .get(crate::interp::AURA_CARD)
+                .map(Vec::as_slice)
+        {
+            captured.insert(name.clone(), EventField::Object(*aura));
+            continue;
+        }
         let mut objects = objects_of(host, ctx, sel)?;
         objects.sort_unstable();
         let mut players = BTreeSet::new();
@@ -805,6 +825,21 @@ fn create_delayed<H: ContinuousHost>(
         );
     }
     let ability = delayed_ability(trigger, effect, targets);
+    // CR 603.7c, 608.2h. A number of this resolution is what it is now, also if the trigger
+    // resolves much later. Without such a number the trigger keeps its recorded form.
+    if let Ok(text) = serde_json::to_string(&ability)
+        && text.contains(crate::triggers::RESOLUTION_NUMBER)
+    {
+        let names = |key: &str| text.contains(&format!("\"{key}\""));
+        capture_numbers(ctx, &names, &mut captured);
+        for key in LIVE_NUMBERS {
+            if names(key) {
+                let n = value_of(host, ctx, &ValueExpressionAST::Memory(key.into()))?;
+                let n = fineprint_dsl::ability::FilterValue::Int(n);
+                captured.insert(key.into(), EventField::Value(n));
+            }
+        }
+    }
     // CR 603.7a: it exists (and can trigger) only from now on; the host's store owns that.
     host.register_delayed_trigger(source, ctx.controller, ability, captured, one_shot)
         .map_err(host_err)?;
@@ -883,6 +918,15 @@ fn capture_named(
             }
         }
     }
+    capture_numbers(ctx, &names, captured);
+}
+
+/// CR 608.2h. Captures every number of this resolution that `names` accepts.
+fn capture_numbers(
+    ctx: &EvalContext,
+    names: &impl Fn(&str) -> bool,
+    captured: &mut BTreeMap<String, EventField>,
+) {
     for (key, value) in &ctx.chosen {
         if let crate::interp::ChosenValue::Number(n) = value
             && key.starts_with(crate::triggers::RESOLUTION_NUMBER)

@@ -777,6 +777,7 @@ fn populate_several_asks() {
 
 fn amass(n: i64) -> Instruction {
     Instruction::Amass {
+        remember_as: None,
         n: lit(n),
         subtype: None,
     }
@@ -795,6 +796,7 @@ fn amass_creates_army() {
     assert_eq!(
         spec.front,
         TokenFaceSpec {
+            mana_cost: None,
             name: "Zombie Army Token".to_owned(),
             colors: vec!["black".to_owned()],
             supertypes: vec![],
@@ -978,6 +980,7 @@ fn populate_bad_answer_fails() {
 #[test]
 fn amass_printed_subtypes_are_additive() {
     let op = |name: &str| Instruction::Amass {
+        remember_as: None,
         n: lit(2),
         subtype: Some(name.to_owned()),
     };

@@ -586,6 +586,46 @@ impl StateHost for World {
         };
         self.detect_events(&[event]).map_err(unasked)
     }
+    fn rearrange_pile(&mut self, pile: &[ObjectId], order: &[ObjectId]) -> bool {
+        self.zones.rearrange_pile(pile, order);
+        true
+    }
+    fn entered_tapped(&mut self, object: ObjectId) -> Result<(), ChoiceError> {
+        // CR 110.5b, 603.2e. It enters tapped; it does not become tapped, so no Tap event.
+        self.permanents
+            .set_tapped(object, true)
+            .map_err(|e| err(format!("{e:?}")))
+    }
+    fn turn_exiled_face_up(&mut self, cards: &[ObjectId]) -> Result<(), ChoiceError> {
+        for &id in cards {
+            if self.zones.turn_exiled_up(id) {
+                // CR 406.3. Everybody sees a face-up card in exile.
+                self.play
+                    .knowledge
+                    .reveal_to_all(&self.zones, id)
+                    .map_err(err)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn note_explored(
+        &mut self,
+        object: ObjectId,
+        controller: PlayerId,
+        land: Option<bool>,
+    ) -> Result<(), ChoiceError> {
+        use crate::triggers::EventField;
+        use fineprint_dsl::ability::FilterValue;
+        let mut event = TriggerEvent::new(vec![EventKind::Explore])
+            .with_player(controller)
+            .with_object(Some(object), Some(object));
+        if let Some(land) = land {
+            let word = if land { "LAND" } else { "NONLAND" };
+            event = event.with_field("card", EventField::Value(FilterValue::Name(word.into())));
+        }
+        self.detect_events(&[event]).map_err(unasked)
+    }
     fn generic_mana_in(&self, cost: &[CostAST]) -> u32 {
         cost.iter()
             .filter_map(|n| {
@@ -711,6 +751,7 @@ impl World {
         use fineprint_dsl::expr::{PlayerSelectorAST, ReferenceAST, ValueExpressionAST::Literal};
         let card = self.register_token_card(&TokenSpec {
             front: TokenFaceSpec {
+                mana_cost: None,
                 name: "Ally Token".into(),
                 colors: vec!["blue".into()],
                 card_types: vec!["Luminary".into()],

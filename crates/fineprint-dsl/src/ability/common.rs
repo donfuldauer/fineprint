@@ -340,6 +340,9 @@ crate::expr::json::wire_enum! {
         OwnedBy => "OWNED_BY",
         /// The earlier target controls each chosen object.
         ControlledBy => "CONTROLLED_BY",
+        /// The earlier target, a player or a permanent, or its controller controls each chosen
+        /// object.
+        SameController => "SAME_CONTROLLER",
     }
 }
 

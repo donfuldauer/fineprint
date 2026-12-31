@@ -158,6 +158,7 @@ pub fn spec_of_card(card: Card) -> TokenSpec {
     };
     TokenSpec {
         front: TokenFaceSpec {
+            mana_cost: None,
             name,
             colors: Vec::new(),
             supertypes: Vec::new(),
@@ -179,6 +180,7 @@ pub fn test_face(
     pt: Option<(i64, i64)>,
 ) -> TokenFaceSpec {
     TokenFaceSpec {
+        mana_cost: None,
         name: name.to_string(),
         colors: Vec::new(),
         supertypes: Vec::new(),

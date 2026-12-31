@@ -159,6 +159,14 @@ fn take_damage_group(o: &mut Obj<'_>) -> JResult<Instruction> {
     })
 }
 
+/// An optional member that is `true` or absent.
+fn only_true(o: &mut Obj<'_>, key: &'static str) -> JResult<bool> {
+    match opt_bool(o, key)? {
+        Some(false) => Err(format!("{key} is true or absent")),
+        given => Ok(given.is_some()),
+    }
+}
+
 /// `RANDOM_TRIAL`.
 fn take_random_trial(o: &mut Obj<'_>) -> JResult<Instruction> {
     Ok(Instruction::RandomTrial {
@@ -250,6 +258,7 @@ fn take_for_each(o: &mut Obj<'_>) -> JResult<Instruction> {
     Ok(Instruction::ForEach {
         iterator,
         bind,
+        include_gone: only_true(o, "includeGone")?,
         body: instrs(o, "body")?,
     })
 }
@@ -352,6 +361,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             entry_counters: entry_counters(o)?,
             attacking: opt(o, "attacking")?,
             face_down_as: opt(o, "faceDownAs")?,
+            enter_as: opt(o, "enterAs")?,
             objects: req(o, "objects")?,
             to_zone: req(o, "toZone")?,
             position: opt(o, "position")?,
@@ -582,6 +592,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
         "AMASS" => I::Amass {
             n: req(o, "n")?,
             subtype: opt_string(o, "subtype")?,
+            remember_as: opt_string(o, "rememberAs")?,
         },
         "INCUBATE" => I::Incubate { n: req(o, "n")? },
         // Stack
@@ -591,6 +602,10 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             for_each_target: opt(o, "forEachTarget")?,
             copier: opt(o, "copier")?,
             except: opt_opaque(o, "except")?,
+            grants: o
+                .opt("grants")?
+                .map(|v| non_empty_vec(v, "grants"))
+                .transpose()?,
         },
         "CHANGE_TARGETS" => I::ChangeTargets {
             objects: req(o, "objects")?,
@@ -681,15 +696,20 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
         "MANIFEST" => I::Manifest {
             player: opt(o, "player")?,
             objects: req(o, "objects")?,
+            shuffled: only_true(o, "shuffled")?,
+            tapped: only_true(o, "tapped")?,
         },
         "CLOAK" => I::Cloak {
             objects: req(o, "objects")?,
+            shuffled: only_true(o, "shuffled")?,
+            tapped: only_true(o, "tapped")?,
         },
         "EXPLORE" => I::Explore {
             objects: req(o, "objects")?,
         },
         "CONNIVE" => I::Connive {
             objects: req(o, "objects")?,
+            n: opt(o, "n")?,
         },
         "DISCOVER" => I::Discover { n: req(o, "n")? },
         "BLIGHT" => I::Blight { n: req(o, "n")? },

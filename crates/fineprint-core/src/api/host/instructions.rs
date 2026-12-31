@@ -25,9 +25,14 @@ pub(super) struct MoveEntry {
     pub(super) origins: std::collections::BTreeSet<ObjectId>,
     pub(super) counters: Vec<(String, i64)>,
     pub(super) tapped: bool,
+    /// What the objects are from their entry on (`enterAs`), by layer.
+    pub(super) becomes: Vec<(
+        fineprint_dsl::ability::Layer,
+        crate::layers::LayerModification,
+    )>,
 }
 
-crate::rename::rename_ids!(MoveEntry { attached_to, origins } keep { counters, tapped });
+crate::rename::rename_ids!(MoveEntry { attached_to, origins } keep { counters, tapped, becomes });
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct Hooks {
@@ -229,6 +234,9 @@ fn unsupported_in(i: &Instruction) -> Option<Unsupported<'_>> {
         CreateEmblem { abilities, .. } => abilities.iter().find_map(|a| match a {
             fineprint_dsl::ability::AbilityAST::Triggered(t) => {
                 unsupported_in_script(&t.effect, t.modes.as_ref())
+            }
+            fineprint_dsl::ability::AbilityAST::Activated(a) => {
+                unsupported_in_script(&a.effect, a.modes.as_ref())
             }
             _ => None,
         }),
@@ -1027,6 +1035,7 @@ impl World {
             attacking,
             tapped: step_tapped,
             face_down_as,
+            enter_as,
             ..
         } = &mut step
         else {
@@ -1036,6 +1045,7 @@ impl World {
             && entry_counters.is_none()
             && !attacking.as_ref().is_some_and(EnterAttacking::attacks)
             && face_down_as.is_none()
+            && enter_as.is_none()
             && attached_to.is_none()
         {
             return self.zone_action(choices, &local, i);
@@ -1045,6 +1055,10 @@ impl World {
         let counters = self.entry_amounts(&local, entry_counters.take())?;
         let requested = self.entry_hosts(&local, attached_to.take())?;
         let listed = face_down_as.take().map(|listed| listed.profile());
+        let becomes = match enter_as.take() {
+            Some(new) => self.entry_changes(&local, &new)?,
+            None => vec![],
+        };
         let attacking = match attacking.take() {
             None | Some(EnterAttacking::Any(false)) => None,
             Some(EnterAttacking::Any(true)) => Some(None),
@@ -1072,6 +1086,7 @@ impl World {
                 origins: origins.clone(),
                 counters: counters.clone(),
                 tapped,
+                becomes: becomes.clone(),
             };
             let previous = w.play.hooks.entering.replace(seed);
             let moved = w.zone_action(choices, &local, &step);
@@ -1188,10 +1203,61 @@ impl World {
             attached_to: None,
             counters: vec![],
             tapped: true,
+            becomes: vec![],
         });
         let result = run(self);
         self.play.hooks.entering = previous;
         result
+    }
+
+    /// The changes that `new` stands for, in the order in which they get their timestamps.
+    fn entry_changes(
+        &mut self,
+        ctx: &EvalContext,
+        new: &fineprint_dsl::effect::EnterAs,
+    ) -> Result<
+        Vec<(
+            fineprint_dsl::ability::Layer,
+            crate::layers::LayerModification,
+        )>,
+        Interrupt,
+    > {
+        use crate::layers::LayerModification as M;
+        use fineprint_dsl::ability::Layer;
+        let mut out = vec![(
+            Layer::L4,
+            M::SetTypes {
+                supertypes: None,
+                card_types: Some(new.card_types.iter().cloned().collect()),
+                subtypes: Some(new.subtypes.iter().cloned().collect()),
+            },
+        )];
+        if new.lose_other_abilities {
+            out.push((Layer::L6, M::RemoveAllAbilities));
+        }
+        for ability in &new.abilities {
+            let given = self.given_ability(ctx, ability)?;
+            out.push((Layer::L6, given));
+        }
+        Ok(out)
+    }
+
+    /// What gives an object `ability` (CR 613.1f), as ADD_ABILITY would.
+    pub(super) fn given_ability(
+        &self,
+        ctx: &EvalContext,
+        ability: &fineprint_dsl::ability::AbilityAST,
+    ) -> Result<crate::layers::LayerModification, Interrupt> {
+        let mut m = fineprint_dsl::ability::Modification::new("ADD_ABILITY");
+        let json = serde_json::to_value(ability).map_err(broken)?;
+        m.params.insert("ability".into(), json);
+        crate::effects::ContinuousHost::compile_modification(
+            self,
+            fineprint_dsl::ability::Layer::L6,
+            &m,
+            ctx,
+        )
+        .map_err(Interrupt::Error)
     }
 
     fn enter_tapped(
@@ -1252,6 +1318,7 @@ impl World {
                 attached_to: attached_to.clone(),
                 counters: counters.clone(),
                 tapped: all_tapped,
+                becomes: vec![],
             });
             let result = w.zone_action(choices, local, &step);
             w.play.hooks.entering = previous;

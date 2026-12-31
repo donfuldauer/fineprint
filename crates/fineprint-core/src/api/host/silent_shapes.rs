@@ -244,6 +244,13 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
                     {
                         Some("a static ability has no rule that replaces an event".into())
                     }
+                    StaticEffect::Rule(rule)
+                        if super::cast_grants::is_own_grant(rule)
+                            && a.base.functions_in.as_deref()
+                                != Some(&[fineprint_dsl::expr::Zone::Stack]) =>
+                    {
+                        Some("GRANT_CAST_TRIGGER for SELF needs functionsIn STACK".into())
+                    }
                     StaticEffect::Rule(rule) => super::payments::library_price_fault(rule)
                         .or_else(|| super::symbols::x_law_fault(rule))
                         .or_else(|| super::play::use_limit_fault(rule, false))

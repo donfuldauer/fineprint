@@ -1410,6 +1410,7 @@ fn expand_paradigm(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             entry_counters: None,
             attacking: None,
             face_down_as: None,
+            enter_as: None,
             objects: self_ref(),
             to_zone: Zone::Exile,
             position: None,

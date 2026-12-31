@@ -17,7 +17,7 @@
 //! one of `env.objects()`.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 use fineprint_base::ids::{EffectId, ObjectId, PlayerId, Timestamp};
@@ -928,6 +928,7 @@ pub(crate) static SIEGE_DEFEAT: LazyLock<TriggeredAbilityAST> = LazyLock::new(||
                 entry_counters: None,
                 attacking: None,
                 face_down_as: None,
+                enter_as: None,
                 objects: this(),
                 to_zone: DslZone::Exile,
                 position: None,
@@ -1048,6 +1049,7 @@ pub(super) fn apply_effect(
         LayerModification::SetText(t) => c.rules_text = t.clone(),
         // CR 612.1, 612.2, 613.1c: rewrite the words of the object's own text, written back only
         // if a word changed; abilities are never touched (CR 612.3).
+        LayerModification::SetName(name) => c.names = BTreeSet::from([name.clone()]),
         LayerModification::InsertNameSticker { after, words } => {
             // CR 123.6b–c. A nameless object gains a name. Recompute
             // from the current name, without modifying copiable values.

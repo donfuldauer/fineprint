@@ -598,6 +598,7 @@ const fn move_to(objects: ObjectSelectorAST, to_zone: Zone) -> Instruction {
         entry_counters: None,
         attacking: None,
         face_down_as: None,
+        enter_as: None,
         objects,
         to_zone,
         position: None,
@@ -1232,6 +1233,7 @@ fn expand_ninjutsu(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         entry_counters: None,
         attacking: None,
         face_down_as: None,
+        enter_as: None,
         objects: self_ref(),
         to_zone: Zone::Battlefield,
         position: None,
@@ -1635,6 +1637,7 @@ fn expand_epic(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         targets: None,
         trigger: your_upkeep(),
         effect: vec![Instruction::CopySpellOrAbility {
+            grants: None,
             for_each_target: None,
             objects: ObjectSelectorAST::Ref(ReferenceAST::Bound {
                 var: EPIC_VAR.to_owned(),
@@ -2051,6 +2054,7 @@ fn expand_ripple(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             entry_counters: None,
             attacking: None,
             face_down_as: None,
+            enter_as: None,
             objects: revealed_in_library(),
             to_zone: Zone::Library,
             position: Some(Position::Bottom),

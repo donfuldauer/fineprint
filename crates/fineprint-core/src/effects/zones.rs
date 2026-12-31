@@ -70,6 +70,7 @@ fn dispatch<H: EffectHost>(
             position,
             face_down,
             face_down_as,
+            enter_as,
             tapped,
             under_control_of,
             transformed,
@@ -78,6 +79,7 @@ fn dispatch<H: EffectHost>(
             if attached_to.is_some()
                 || entry_counters.is_some()
                 || face_down_as.is_some()
+                || enter_as.is_some()
                 || attacking
                     .as_ref()
                     .is_some_and(fineprint_dsl::effect::EnterAttacking::attacks)

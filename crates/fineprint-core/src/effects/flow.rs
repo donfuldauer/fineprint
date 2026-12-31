@@ -31,7 +31,7 @@ use crate::choice::{
     ChoiceContext, ChoiceError, ChoiceReason, ChoiceResponse, Generated, Interrupt,
     ResolvedCandidates, ResolvedChoice, WorkLimit, WorkLimitKind, generate_request,
 };
-use crate::interp::{EvalContext, Referent, eval_predicate_player};
+use crate::interp::{EvalContext, Ignored, Referent, eval_predicate_player, resolve_reference};
 
 /// The largest REPEAT count (R3: bounded work); a larger count is a [`WorkLimit`], not
 /// truncated.
@@ -298,8 +298,12 @@ fn dispatch<H: FlowHost>(
         Instruction::ForEach {
             iterator,
             bind,
+            include_gone,
             body,
-        } => for_each(host, choices, ctx, iterator, bind.as_deref(), body),
+        } => {
+            let bind = (bind.as_deref(), *include_gone);
+            for_each(host, choices, ctx, iterator, bind, body)
+        }
         Instruction::Repeat {
             times,
             body,
@@ -1589,7 +1593,7 @@ fn for_each<H: FlowHost>(
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
     iterator: &EventSubject,
-    bind: Option<&str>,
+    (bind, include_gone): (Option<&str>, bool),
     body: &[Instruction],
 ) -> Result<(), Interrupt> {
     // CR 608.2h: determined only once.
@@ -1612,7 +1616,18 @@ fn for_each<H: FlowHost>(
         }
         EventSubject::Object(sel) => {
             let mut objects = objects_of(host, ctx, sel)?;
+            if let ObjectSelectorAST::Ref(r) = sel
+                && include_gone
+            {
+                // CR 608.2h. Those that left since are used as they last existed.
+                let named = resolve_reference(env(host), ctx, r).map_err(interp_err)?;
+                objects.extend(named.ignored.into_iter().filter_map(|i| match i {
+                    Ignored::Gone(Referent::Object(id)) if host.lki(id).is_some() => Some(id),
+                    _ => None,
+                }));
+            }
             objects.sort_unstable();
+            objects.dedup();
             // A reference, for example to a target, can name players too.
             let players = match sel {
                 ObjectSelectorAST::Ref(r) => {
@@ -1639,6 +1654,7 @@ fn for_each<H: FlowHost>(
         // CR 101.3, CR 400.7: an object that left its zone is gone.
         if let Referent::Object(o) = element
             && host.zones().object(o).is_none()
+            && !(include_gone && host.lki(o).is_some())
         {
             continue;
         }

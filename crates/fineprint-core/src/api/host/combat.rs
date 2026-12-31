@@ -231,7 +231,7 @@ impl World {
     /// The rules that `ability` of `id` states and that function in `zone` with their conditions
     /// met. A keyword stands for the abilities it expands to, each with its own zones and
     /// condition (CR 113.6b, 702.41a, 702.61a).
-    fn functioning_rules(
+    pub(super) fn functioning_rules(
         &self,
         ability: &AbilityAST,
         id: ObjectId,

@@ -1487,6 +1487,18 @@ impl Known for Live<'_> {
         let filter = resolve_selector_words(filter, self.text)
             .map_err(|e| unsupported(format!("STATIC activations: {e}")))?;
         let ids = crate::interp::select_objects(&env, self.ctx, &filter).map_err(wrong)?;
+        if f.zones.as_deref() == Some(&[Zone::Exile]) {
+            for id in ids.items {
+                // CR 406.3. A card that is exiled face down has no abilities to give.
+                if self.board.zones.object(id).is_none_or(|o| o.face_down) {
+                    continue;
+                }
+                if let Some(base) = self.board.world.base(id) {
+                    collect_activations(id, &base.characteristics.abilities, &mut out);
+                }
+            }
+            return Ok(out);
+        }
         for id in ids.items {
             let Some(value) = values.get(&id).filter(|_| Some(id) != self.ctx.source) else {
                 continue;
@@ -1644,7 +1656,9 @@ fn compile_parts(
         let filter: ObjectSelectorAST =
             serde_json::from_value(m.params.get("cards").ok_or_else(invalid)?.clone())
                 .map_err(|_| invalid())?;
-        if m.params.len() != 1
+        let once = m.params.get("oncePerTurn");
+        if m.params.len() != 1 + usize::from(once.is_some())
+            || once.is_some_and(|v| *v != serde_json::Value::Bool(true))
             || m.power.is_some()
             || m.toughness.is_some()
             || part.layer != Layer::L6
@@ -1653,7 +1667,21 @@ fn compile_parts(
         {
             return Err(invalid());
         }
-        return known.donated_activations(&filter);
+        let mut given = known.donated_activations(&filter)?;
+        // CR 602.5b. The limit is one of each ability that is gained.
+        if once.is_some() {
+            for one in &mut given {
+                if let LayerModification::AddAbility(AbilityAST::Activated(a)) = one {
+                    a.limits.get_or_insert_default().push(
+                        fineprint_dsl::ability::ActivationLimit {
+                            per_turn: Some(1),
+                            per_game: None,
+                        },
+                    );
+                }
+            }
+        }
+        return Ok(given);
     }
     match split_grants(part)? {
         None => compile_with(known, part).map(|one| vec![one]),
@@ -1665,13 +1693,14 @@ fn compile_parts(
     }
 }
 
-/// Whether GAIN_ACTIVATIONS can read `sel`: a filter of permanents, or the top card of the library.
+/// Whether GAIN_ACTIVATIONS can read `sel`: a filter of permanents or of exiled cards, or the top
+/// card of the library.
 fn donor_selector(sel: &ObjectSelectorAST) -> bool {
     let ObjectSelectorAST::Filter(f) = sel else {
         return false;
     };
     match f.zones.as_deref() {
-        Some([Zone::Battlefield]) => gate_selector(sel),
+        Some([Zone::Battlefield | Zone::Exile]) => gate_selector(sel),
         Some([Zone::Library]) => {
             let mut card = f.clone();
             let one = card.count.take();
@@ -1696,9 +1725,17 @@ fn types_or_colors(m: &Modification) -> Result<LayerModification, String> {
             }
             Ok(LayerModification::RemoveCardTypes(types))
         }
-        // CR 205.1a, 205.3m. "Loses all creature types": the subtypes of other card types stay.
-        "SET_TYPES" if m.params.contains_key("creatureTypes") => {
-            if m.params.len() != 1 || !words(m, "creatureTypes")?.is_some_and(|w| w.is_empty()) {
+        // CR 205.1a, 205.3m. "Loses all creature types" or "land types": the subtypes of other
+        // card types stay.
+        "SET_TYPES"
+            if m.params.contains_key("creatureTypes") || m.params.contains_key("landTypes") =>
+        {
+            let (key, owner) = if m.params.contains_key("landTypes") {
+                ("landTypes", "Land")
+            } else {
+                ("creatureTypes", "Creature")
+            };
+            if m.params.len() != 1 || !words(m, key)?.is_some_and(|w| w.is_empty()) {
                 return Err(invalid());
             }
             let vocab = fineprint_dsl::vocab::RulesVocabulary::bundled().map_err(|_| invalid())?;
@@ -1706,7 +1743,7 @@ fn types_or_colors(m: &Modification) -> Result<LayerModification, String> {
                 vocab
                     .subtype_groups
                     .iter()
-                    .filter(|g| g.card_types.iter().any(|t| t == "Creature"))
+                    .filter(|g| g.card_types.iter().any(|t| t == owner))
                     .flat_map(|g| g.subtypes.iter().cloned())
                     .collect(),
             ))
@@ -2089,6 +2126,14 @@ fn compile_with(
         "REMOVE_BRACKETED_TEXT" if m.params.is_empty() => {
             known.unbracketed().map(LayerModification::SetText)
         }
+        // CR 613.1c. The name is no copiable value.
+        "SET_NAME" if only(&["name"]) && m.power.is_none() && m.toughness.is_none() => m
+            .params
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .filter(|name| !name.trim().is_empty())
+            .map(|name| LayerModification::SetName(name.to_owned()))
+            .ok_or_else(invalid),
         Modification::REPLACE_TEXT_WORD => {
             compile_text_effect(part).map_err(|e| unsupported(format!("STATIC: {e}")))
         }
@@ -3369,6 +3414,16 @@ fn granted_domain(m: &fineprint_dsl::ability::Modification, sel: &ObjectSelector
             }) =>
         {
             return Zone::Graveyard;
+        }
+        // CR 113.6. An ability that says that it works in exile.
+        "ADD_ABILITY"
+            if m.params.get("ability").is_some_and(|a| {
+                a.get("kind")
+                    .is_some_and(|kind| kind == "ACTIVATED" || kind == "TRIGGERED")
+                    && a.get("functionsIn") == Some(&serde_json::json!(["EXILE"]))
+            }) =>
+        {
+            return Zone::Exile;
         }
         "ADD_ABILITY" => m
             .params

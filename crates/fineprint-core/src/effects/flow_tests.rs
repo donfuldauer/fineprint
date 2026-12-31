@@ -424,6 +424,7 @@ fn for_each_objects_in_ascending_order() {
     c.bindings
         .insert("$it".to_owned(), vec![Referent::Player(p(2))]);
     let ins = Instruction::ForEach {
+        include_gone: false,
         iterator: EventSubject::Object(objs()),
         bind: None,
         body: vec![remember_bound("each", "$it")],
@@ -444,6 +445,7 @@ fn for_each_objects_in_ascending_order() {
             .collect::<Vec<_>>()
     );
     let ins = Instruction::ForEach {
+        include_gone: false,
         iterator: EventSubject::Object(objs()),
         bind: Some("$x".to_owned()),
         body: vec![remember_bound("each", "$x")],
@@ -470,6 +472,7 @@ fn for_each_players_in_apnap_order() {
     let h = CHost::with_players(3, 2);
     let c = sctx(1, None, &[]);
     let ins = Instruction::ForEach {
+        include_gone: false,
         iterator: EventSubject::Players(PlayerGroup::AllPlayers),
         bind: None,
         body: vec![marker()],
@@ -510,6 +513,7 @@ fn for_each_players_of_a_reference() {
     ] {
         for bind in [None, Some("$x")] {
             let ins = Instruction::ForEach {
+                include_gone: false,
                 iterator: EventSubject::Object(named.clone()),
                 bind: bind.map(str::to_owned),
                 body: vec![marker()],
@@ -533,6 +537,7 @@ fn for_each_skips_an_object_that_is_gone() {
     c.bindings
         .insert("$other".to_owned(), vec![Referent::Object(second)]);
     let ins = Instruction::ForEach {
+        include_gone: false,
         iterator: EventSubject::Object(objs()),
         bind: None,
         body: vec![Instruction::Destroy {
@@ -792,6 +797,7 @@ fn used_up_budget_ends_for_each_and_choose_mode_at_once() {
     let mut h = CHost::new();
     let all: Vec<_> = (0..50).map(|_| h.creature(1)).collect();
     let each = Instruction::ForEach {
+        include_gone: false,
         iterator: EventSubject::Object(objs()),
         bind: None,
         body: vec![marker()],

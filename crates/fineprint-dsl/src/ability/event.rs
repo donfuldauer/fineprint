@@ -471,6 +471,13 @@ impl EventMatcher {
     fn check(&self) -> JResult<()> {
         if let Some(f) = &self.filters {
             check_filters(f, "filters", true)?;
+            // CR 701.44a. What kind of card the exploring permanent's controller revealed.
+            if self.kind == EventKind::Explore
+                && let Some(card) = f.get("card")
+                && !matches!(card, FilterValue::Name(n) if n == "LAND" || n == "NONLAND")
+            {
+                return Err("`card` of EXPLORE is LAND or NONLAND".to_owned());
+            }
         }
         if let Some(b) = &self.bind {
             check_bind(b)?;

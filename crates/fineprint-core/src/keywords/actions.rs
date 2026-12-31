@@ -560,6 +560,7 @@ fn lacks_designation(r: ReferenceAST, kind: &str) -> PredicateAST {
 /// `FOR_EACH{iterator: objects, bind: var, body}`.
 fn for_each(objects: ObjectSelectorAST, var: &str, body: Vec<Instruction>) -> Instruction {
     Instruction::ForEach {
+        include_gone: false,
         iterator: EventSubject::Object(objects),
         bind: Some(var.to_owned()),
         body,
@@ -1088,6 +1089,7 @@ fn expand_surveil(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError>
             entry_counters: None,
             attacking: None,
             face_down_as: None,
+            enter_as: None,
             objects: looked(),
             to_zone: Zone::Graveyard,
             position: None,
@@ -1173,6 +1175,8 @@ fn expand_manifest_dread(_a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, Keywo
     };
     let manifest = |direction| {
         vec![Instruction::Manifest {
+            shuffled: false,
+            tapped: false,
             player: None,
             objects: one_of(direction),
         }]
@@ -1195,6 +1199,7 @@ fn expand_manifest_dread(_a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, Keywo
             entry_counters: None,
             attacking: None,
             face_down_as: None,
+            enter_as: None,
             objects: remembered_in(Zone::Library, DREAD_KEY),
             to_zone: Zone::Graveyard,
             position: None,
@@ -1430,6 +1435,7 @@ fn double_life(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError> {
     Ok(match wrap {
         None => steps,
         Some(iterator) => vec![Instruction::ForEach {
+            include_gone: false,
             iterator,
             bind: Some(LIFE_VAR.to_owned()),
             body: steps,
@@ -1670,6 +1676,7 @@ fn expand_endure(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError> 
         objects,
         id,
         vec![Instruction::ForEach {
+            include_gone: false,
             iterator: EventSubject::Players(fineprint_dsl::expr::PlayerGroup::AllPlayers),
             bind: Some(player.into()),
             body: vec![test],
@@ -1942,6 +1949,7 @@ fn expand_airbend(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError>
             entry_counters: None,
             attacking: None,
             face_down_as: None,
+            enter_as: None,
             objects: ObjectSelectorAST::Ref(remembered(AIRBEND_KEY)),
             to_zone: Zone::Exile,
             position: None,
@@ -2017,6 +2025,7 @@ fn expand_earthbend(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordErro
             entry_counters: None,
             attacking: None,
             face_down_as: None,
+            enter_as: None,
             objects: land(),
             to_zone: Zone::Battlefield,
             position: None,
@@ -2097,6 +2106,7 @@ fn expand_collect_evidence(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, Keyw
             entry_counters: None,
             attacking: None,
             face_down_as: None,
+            enter_as: None,
             objects: graveyard,
             to_zone: Zone::Exile,
             position: None,
@@ -2154,6 +2164,7 @@ fn expand_forage(_a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError>
         entry_counters: None,
         attacking: None,
         face_down_as: None,
+        enter_as: None,
         objects: graveyard.clone(),
         to_zone: Zone::Exile,
         position: None,
@@ -2252,6 +2263,7 @@ fn expand_villainous_choice(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, Key
     }
     if let Some(iterator) = iterator {
         body = vec![Instruction::ForEach {
+            include_gone: false,
             iterator,
             bind: Some(key.into()),
             body,

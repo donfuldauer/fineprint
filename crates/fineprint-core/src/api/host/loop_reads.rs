@@ -544,6 +544,7 @@ impl Reads<'_> {
             | LayerModification::ModifyPt { .. }
             | LayerModification::PtByObject { .. }
             | LayerModification::GrantScavengeAtManaCost
+            | LayerModification::SetName(_)
             | LayerModification::InsertNameSticker { .. }
             | LayerModification::SetSourceController
             | LayerModification::SwitchPt => false,
@@ -858,6 +859,7 @@ impl Reads<'_> {
                 entry_counters,
                 attacking,
                 face_down_as,
+                enter_as,
                 objects,
                 to_zone: _,
                 position: _,
@@ -873,6 +875,7 @@ impl Reads<'_> {
                         .as_ref()
                         .is_some_and(fineprint_dsl::effect::EnterAttacking::attacks)
                     || face_down_as.is_some()
+                    || enter_as.is_some()
                     || attached_to.as_ref().is_some_and(|s| self.objects(s))
                     || entry_counters
                         .as_ref()
@@ -917,6 +920,7 @@ impl Reads<'_> {
             Instruction::ForEach {
                 iterator,
                 bind: _,
+                include_gone: _,
                 body,
             } => {
                 // The body names each object it finds by a variable.

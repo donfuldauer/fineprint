@@ -315,6 +315,38 @@ pub(super) fn spell_exceptions(
     crate::effects::value_exceptions(except, &["colors", "addColors", "noManaCost"])
 }
 
+/// `face` with the types and abilities that `changes` give.
+fn changed_face(
+    face: &CardFaceDSL,
+    changes: &[(
+        fineprint_dsl::ability::Layer,
+        crate::layers::LayerModification,
+    )],
+) -> CardFaceDSL {
+    use crate::layers::LayerModification as M;
+    let mut face = face.clone();
+    for (_, change) in changes {
+        match change {
+            M::SetTypes {
+                card_types,
+                subtypes,
+                ..
+            } => {
+                if let Some(types) = card_types {
+                    face.card_types = types.iter().cloned().collect();
+                }
+                if let Some(types) = subtypes {
+                    face.subtypes = types.iter().cloned().collect();
+                }
+            }
+            M::RemoveAllAbilities => face.abilities.clear(),
+            M::AddAbility(a) => face.abilities.push(a.clone()),
+            _ => {}
+        }
+    }
+    face
+}
+
 impl World {
     fn create_stack_copy(
         &mut self,
@@ -1151,8 +1183,14 @@ impl World {
                     new_targets,
                     for_each_target,
                     except,
+                    grants,
                     ..
                 } => {
+                    let given = grants
+                        .iter()
+                        .flatten()
+                        .map(|a| self.given_ability(ctx, a))
+                        .collect::<Result<Vec<_>, _>>()?;
                     // CR 707.10e. One copy for each other possible target.
                     let requests: Vec<NewTargets> = match for_each_target {
                         Some(wanted) => {
@@ -1190,6 +1228,10 @@ impl World {
                             {
                                 super::tokens::except_copy(def, &exceptions)
                                     .map_err(Interrupt::Error)?;
+                            }
+                            // CR 611.2a, 611.2c. The permanent that the copy becomes keeps them.
+                            if self.zones.object(copy).is_some() {
+                                self.give_abilities(copy, copier, &given)?;
                             }
                             if epic.is_some() {
                                 self.remove_epic(copy)?;
@@ -1262,6 +1304,35 @@ impl World {
                 }
                 _ => unreachable!(),
             }
+        }
+        Ok(())
+    }
+
+    /// Gives `id` abilities for as long as it is this object. They are no copiable values of it.
+    pub(super) fn give_abilities(
+        &mut self,
+        id: ObjectId,
+        controller: PlayerId,
+        given: &[crate::layers::LayerModification],
+    ) -> Result<(), Interrupt> {
+        for modification in given {
+            let timestamp = self
+                .game
+                .stamp_resolved_effect()
+                .map_err(|e| failure(e.to_string()))?;
+            let effect = crate::layers::ContinuousEffect {
+                source: Some(id),
+                controller,
+                timestamp,
+                layer: fineprint_dsl::ability::Layer::L6,
+                is_cda: false,
+                origin: crate::layers::EffectOrigin::Resolved,
+                affected: crate::layers::Affected::Objects([id].into()),
+                modification: modification.clone(),
+            };
+            self.game
+                .register_effect(effect, None)
+                .map_err(|e| failure(e.to_string()))?;
         }
         Ok(())
     }
@@ -1719,6 +1790,16 @@ impl World {
                     .and_then(|d| d.faces.first())
                     .map(|f| (*card, controller.unwrap_or(*owner), None, f)),
                 _ => None,
+            };
+            // CR 303.4f, 614.12. The effect can make the entrant an Aura.
+            let formed = entering.and_then(|(_, _, source, face)| {
+                let plan = self.play.hooks.entering.as_ref()?;
+                (plan.origins.contains(&source?) && !plan.becomes.is_empty())
+                    .then(|| changed_face(face, &plan.becomes))
+            });
+            let entering = match &formed {
+                Some(face) => entering.map(|(card, p, source, _)| (card, p, source, face)),
+                None => entering,
             };
             // CR 303.4g, 303.4i. A specified host is mandatory, even
             // when another legal host is available. Restrict the plan to

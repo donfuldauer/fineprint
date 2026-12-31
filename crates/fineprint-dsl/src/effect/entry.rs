@@ -139,4 +139,87 @@ impl Serialize for FaceDownAs {
     }
 }
 
-deserialize_via_from_json!(EnterAttacking, FaceDownAs);
+/// What a card is as it enters by an effect that says so (CR 614.12): its card types and subtypes,
+/// and abilities that it gains, perhaps in place of all the others.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EnterAs {
+    /// All its card types (JSON `cardTypes`).
+    pub card_types: Vec<String>,
+    /// All its subtypes.
+    pub subtypes: Vec<String>,
+    /// The abilities that it gains (JSON `compiledAbilities`).
+    pub abilities: Vec<crate::ability::AbilityAST>,
+    /// It loses its other abilities (JSON `loseOtherAbilities`).
+    pub lose_other_abilities: bool,
+}
+
+impl FromJson for EnterAs {
+    fn from_json(v: &Value) -> JResult<Self> {
+        let mut o = Obj::new(v, "enterAs")?;
+        let list = |v: &Value| -> JResult<Vec<Value>> {
+            let items = v.as_array().ok_or("enterAs needs lists")?;
+            Ok(items.clone())
+        };
+        let words = |v: &Value| -> JResult<Vec<String>> {
+            let mut out = Vec::new();
+            for word in list(v)? {
+                let word = str_of(&word, "enterAs name")?.to_owned();
+                if word.is_empty() || out.contains(&word) {
+                    return Err("enterAs needs distinct names".into());
+                }
+                out.push(word);
+            }
+            Ok(out)
+        };
+        let out = EnterAs {
+            card_types: words(o.req("cardTypes")?)?,
+            subtypes: o
+                .opt("subtypes")?
+                .map(words)
+                .transpose()?
+                .unwrap_or_default(),
+            abilities: o
+                .opt("compiledAbilities")?
+                .map(list)
+                .transpose()?
+                .unwrap_or_default()
+                .iter()
+                .map(crate::ability::AbilityAST::from_json)
+                .collect::<JResult<_>>()?,
+            lose_other_abilities: match o.opt("loseOtherAbilities")? {
+                None => false,
+                Some(Value::Bool(true)) => true,
+                Some(_) => return Err("loseOtherAbilities is true or absent".into()),
+            },
+        };
+        o.finish()?;
+        if out.card_types.is_empty() {
+            return Err("enterAs needs a card type".into());
+        }
+        Ok(out)
+    }
+}
+
+impl Members for EnterAs {
+    fn members<M: SerializeMap>(&self, m: &mut M) -> Result<(), M::Error> {
+        m.serialize_entry("cardTypes", &self.card_types)?;
+        if !self.subtypes.is_empty() {
+            m.serialize_entry("subtypes", &self.subtypes)?;
+        }
+        if !self.abilities.is_empty() {
+            m.serialize_entry("compiledAbilities", &self.abilities)?;
+        }
+        if self.lose_other_abilities {
+            m.serialize_entry("loseOtherAbilities", &true)?;
+        }
+        Ok(())
+    }
+}
+
+impl Serialize for EnterAs {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        AsMap(self).serialize(s)
+    }
+}
+
+deserialize_via_from_json!(EnterAttacking, FaceDownAs, EnterAs);
