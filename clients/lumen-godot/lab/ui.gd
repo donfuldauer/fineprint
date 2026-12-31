@@ -5,13 +5,13 @@ extends Control
 ## Every screen of the interface with stand-in data. Run the scene and use the list at the lower
 ## left, or name a screen: tools/shot.sh res://lab/ui.tscn out.png 1.2 "id=hud4" 960x540
 ##   id=home play gallery cosmetics settings help error
-##   id=hud hud2 hud4 spectate wait emotes log inspect banner toast pause concede zone detail handoff gameover
+##   id=hud hud2 hud4 spectate wait emotes log inspect banner toast pause concede zone detail handoff gameover sideboard
 ##   id=<CHOICE_TYPE>, with v=<variant>, pick=OBJ_1,PLAYER_2 and press=<button label>
 ##     about=<text of the asking card> beside=OBJ_7,OBJ_9
-##   also: place=vesper scale=1.4 won=0|draw open=ixaru keys=1 still=1
+##   also: place=vesper scale=1.4 won=0|draw match=1 open=ixaru keys=1 still=1
 
 const MENUS: Array[String] = ["home", "play", "gallery", "cosmetics", "settings", "help", "error"]
-const TABLE: Array[String] = ["hud", "hud2", "hud4", "spectate", "wait", "emotes", "log", "inspect", "banner", "toast", "pause", "concede", "zone", "detail", "handoff", "gameover"]
+const TABLE: Array[String] = ["hud", "hud2", "hud4", "spectate", "wait", "emotes", "log", "inspect", "banner", "toast", "pause", "concede", "zone", "detail", "handoff", "gameover", "sideboard"]
 const CARD := preload("res://lab/ui_card.tscn")
 
 var _options := {}
@@ -48,8 +48,8 @@ func open(id: String) -> void:
 	var back := (%Back as CanvasItem).material as ShaderMaterial
 	back.set_shader_parameter(&"picture", load("res://ui/pictures/place_%s.webp" % place))
 	var menu := id in MENUS
-	back.set_shader_parameter(&"blur", 2.0 if menu or id in ["zone", "detail", "handoff", "gameover"] else 9.0)
-	back.set_shader_parameter(&"grade", Vector2.ONE if menu or id in ["zone", "detail", "handoff", "gameover"] else Vector2(0.8, 0.42))
+	back.set_shader_parameter(&"blur", 2.0 if menu or id in ["zone", "detail", "handoff", "gameover", "sideboard"] else 9.0)
+	back.set_shader_parameter(&"grade", Vector2.ONE if menu or id in ["zone", "detail", "handoff", "gameover", "sideboard"] else Vector2(0.8, 0.42))
 	if menu: _menu(id)
 	elif id in TABLE: _table(id)
 	else: _choice(id.get_slice(":", 0), _options.get("v", id.get_slice(":", 1) if ":" in id else ""))
@@ -116,7 +116,11 @@ func _table(id: String) -> void:
 			r.turns = 9
 			r.hash = "9f31c2d8a7e4b016"
 			r.stats = [["Damage dealt", "24"], ["Spells cast", "11"], ["Biggest hit", "9"]]
+			if "match" in _options:
+				r.score = "You lead 1–0"
+				r.goes_on = true
 			hud.game_over(r)
+		"sideboard": print(await hud.sideboard(UiSamples.sideboard("cover" in _options)))
 
 func _choice(kind: String, variant: String) -> void:
 	var state := UiSamples.table(1)

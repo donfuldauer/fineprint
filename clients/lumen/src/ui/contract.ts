@@ -31,6 +31,8 @@ export interface DeckListing {
 }
 export interface FormatInfo { id: string; name: string; blurb: string; min: number; max: number }
 
+/** Games in a match. Whoever wins more than half of them wins the match. */
+export type BestOf = 1 | 3;
 export type Difficulty = "apprentice" | "adept" | "archmage";
 export interface SeatSetup { human: boolean; deck: number; difficulty: Difficulty }
 
@@ -46,6 +48,7 @@ export interface Loadout {
   styles: Record<string, CardStyle>;
   foils: Record<string, boolean>;
   deck: number;
+  bestOf: BestOf;
 }
 export interface Settings {
   volumes: Volumes;
@@ -68,7 +71,7 @@ export interface Settings {
   /** Colour-blind friendly halos with shapes as well as hues. */
   patternHalos: boolean;
 }
-export interface MatchSetup { format: string; seed: bigint; seats: SeatSetup[]; battlefield: BattlefieldId | "auto" }
+export interface MatchSetup { format: string; seed: bigint; seats: SeatSetup[]; battlefield: BattlefieldId | "auto"; bestOf: BestOf }
 
 export interface UiDeps {
   sound: Sound;
@@ -213,6 +216,8 @@ export interface HudState {
   /** Bot match or auto-run is paused. */
   paused: boolean;
   canConcede: boolean;
+  /** More games can follow this one. */
+  series: boolean;
   autoPass: boolean;
   log: { id: number; text: string; tone: "mine" | "theirs" | "system" }[];
 }
@@ -230,10 +235,32 @@ export interface HudHandlers {
   emote(kind: "hello" | "cheer" | "gasp" | "taunt"): void;
   /** Seat asked for its hand on a shared device. */
   reveal(): void;
+  /** The next game of the match, or a new match after the last one. */
   rematch(): void;
   leave(): void;
   /** Saves the match so far as a file. */
   saveReplay(): void;
+}
+export interface SideboardRequest {
+  player: string;
+  /** Several people share the device, so the deck stays covered until its owner confirms. */
+  cover: boolean;
+  title: string;
+  score: string;
+  /** Label of the button that goes on. */
+  action: string;
+  deck: Deck;
+  /** The deck at the start of the match. */
+  original: Deck;
+  face(id: string): CardFace;
+  check(deck: Deck): Promise<DeckCheck>;
+  /** Name of the other player when this one decides who starts. */
+  opponent: string | null;
+  /** Who starts, when somebody else decides. */
+  starts: string;
+  /** `first` tells whether this player wants to start. It only counts with `opponent`. */
+  done(deck: Deck, first: boolean): void;
+  leave(): void;
 }
 export interface Hud {
   show(): void;
@@ -259,7 +286,11 @@ export interface Hud {
   handoff(name: string | null): void;
   /** A call to the engine failed. The player tries again, if that can help, or goes back to the menu. Null closes it. */
   trouble(what: { reason: string; retry?(): void; leave(): void } | null): void;
-  gameOver(result: { won: boolean | null; title: string; reason: string; turns: number; hash: string; stats: [string, string][] } | null): void;
+  gameOver(result: { won: boolean | null; title: string; reason: string; turns: number; hash: string; stats: [string, string][];
+    /** Only in a match of several games: the score, and whether another game follows. */
+    match?: { score: string; goesOn: boolean } } | null): void;
+  /** Lets a player change cards between two games. Null closes it. */
+  sideboard(ask: SideboardRequest | null): void;
   /** Screen position of a player's portrait centre in CSS pixels, for arrows and numbers. */
   anchor(player: string): { x: number; y: number };
   /** Height in CSS pixels that the docked decision occupies at each edge. */

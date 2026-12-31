@@ -203,7 +203,7 @@ export class MatchHost implements HostApi {
         throw new Error("The deck of player " + (i + 1) + " is not legal here: " +
           JSON.stringify(result.errors[0], (_k, v) => (typeof v === "bigint" ? String(v) : v)));
     });
-    this.session = engine.createMatch({ format, decks: request.decks, startingPlayer: null }, request.seed);
+    this.session = engine.createMatch({ format, decks: request.decks, startingPlayer: request.first == null ? null : BigInt(request.first + 1) }, request.seed);
     this.players = engine.getPlayers(this.session);
     this.seed = request.seed;
     this.prefs = complete(request.preferences);

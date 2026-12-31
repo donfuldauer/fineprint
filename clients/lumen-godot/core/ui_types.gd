@@ -19,6 +19,8 @@ class Loadout extends Resource:
 	@export var styles := {}
 	@export var foils := {}
 	@export var deck := 0
+	## Games in a match, 1 or 3.
+	@export var best_of := 1
 
 class Settings extends Resource:
 	@export var volumes := {"master": 0.8, "music": 0.7, "effects": 0.9, "ambience": 0.7}
@@ -70,6 +72,8 @@ class MatchSetup:
 	var seed := 0
 	var seats: Array[SeatSetup] = []
 	var battlefield := "auto"
+	## 1 or 3. Whoever wins more than half of the games wins the match.
+	var best_of := 1
 
 ## How far opening a card database is.
 class ImportProgress:
@@ -152,6 +156,8 @@ class HudState:
 	var hands := false
 	var paused := false
 	var can_concede := false
+	## More games can follow this one.
+	var series := false
 	var auto_pass := true
 	## [{ id, text, tone }] with tone mine, theirs or system.
 	var log: Array[Dictionary] = []
@@ -165,6 +171,30 @@ class GameOver:
 	var hash := ""
 	## [[label, value]]
 	var stats: Array[PackedStringArray] = []
+	## Only in a match of several games: the score, and whether another game follows.
+	var score := ""
+	var goes_on := false
+
+## What a player sees between two games.
+class SideboardRequest:
+	var player := ""
+	## Several people share the device, so the deck stays covered until its owner confirms.
+	var cover := false
+	var title := ""
+	var score := ""
+	## Label of the button that goes on.
+	var action := ""
+	var deck := {}
+	## The deck at the start of the match.
+	var original := {}
+	## (id: String) -> CardFace.
+	var face: Callable
+	## (deck: Dictionary) -> Dictionary. await it: the report of the engine on a deck.
+	var check: Callable
+	## Name of the other player when this one decides who starts, or "".
+	var opponent := ""
+	## Who starts, when somebody else decides.
+	var starts := ""
 
 ## A waiting trigger in words.
 class TriggerInfo:

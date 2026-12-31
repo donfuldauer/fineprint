@@ -26,6 +26,7 @@ static func write(state: MatchState, decision: DecisionPanel, auto_pass: bool) -
 	out.hands = state.people() > 0
 	out.paused = state.paused
 	out.can_concede = state.viewer != "" and not state.over
+	out.series = state.series != null and state.series.best_of > 1
 	out.auto_pass = auto_pass
 	out.log = state.log
 	return out
@@ -67,6 +68,7 @@ static func _marks(state: MatchState, p: Dictionary) -> PackedStringArray:
 	if most is int and most != 7: out.append("No hand limit" if most == NO_LIMIT else "Hand limit %d" % most)
 	if p.get("leaderDamageTaken") is Dictionary:
 		for id: String in p.leaderDamageTaken: if p.leaderDamageTaken[id] > 0: out.append("Leader damage %d from %s" % [p.leaderDamageTaken[id], _leader(state, id)])
+	if state.series and state.series.best_of > 1: out.append("Games won %d" % state.series.wins[state.seats.find(state.seat(p.playerId))])
 	if TableView.text(state.view.turn, "monarch") == p.playerId: out.append("Monarch")
 	if TableView.text(state.view.turn, "initiative") == p.playerId: out.append("Initiative")
 	var held: Dictionary = p.designations if p.get("designations") is Dictionary else {}
@@ -123,7 +125,11 @@ static func game_over(state: MatchState, director: Director, problem := "") -> U
 	if state.viewer and problem == "" and winners: out.result = 1 if state.viewer in winners else -1
 	var names := " & ".join(Array(winners).map(state.name_of))
 	out.title = problem if problem else "Victory" if out.result > 0 else "Defeat" if out.result < 0 else names + " wins" if names else "Draw"
-	out.reason = "This match cannot go on." if problem else CardPack.words(TableView.text(end, "reason"))
+	var several := state.series != null and state.series.best_of > 1
+	if several:
+		out.score = state.score()
+		out.goes_on = state.series.goes_on()
+	out.reason = "This %s cannot go on." % ("game" if several else "match") if problem else CardPack.words(TableView.text(end, "reason"))
 	out.turns = state.view.turn.turnNumber
 	out.hash = TableView.text(state.view.data, "stateHash")
 	out.stats = [["Damage to players", str(director.damage_dealt)], ["Biggest hit", str(director.biggest_hit)],
