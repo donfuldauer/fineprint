@@ -568,7 +568,9 @@ impl<'a> Grammar<'a> {
                 if !bound && !covered.contains(&a) {
                     // A person may have read a line whose digital instruction can't be linked.
                     let mut mode_costs = std::collections::BTreeMap::new();
-                    if let Some(ast) = self.written(record, (f, a), &face.abilities, &mut mode_costs) {
+                    if let Some(ast) =
+                        self.written(record, (f, a), &face.abilities, &mut mode_costs)
+                    {
                         *line = ParsedAbility {
                             mode_costs,
                             required_native: activated::native_dependencies(&ast),

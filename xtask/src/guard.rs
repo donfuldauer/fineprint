@@ -932,8 +932,8 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
             kind,
             "CastPermission" | "PlayPermission" | "CostReduction" | "CostIncrease"
         ),
-        ("api/host/payments.rs", "keyword_price_fault")
-        | ("api/host/specials.rs", "reduced_unlock") => kind == "CostReduction",
+        ("api/host/specials.rs", "reduced_special") => kind == "CostReduction",
+        ("api/host/cast_grants.rs", "is_own_grant") => kind == "ZoneRule",
         ("api/host/play.rs", "use_limit_fault") => kind == "CastPermission",
         ("api/host/play.rs", "look_permission_fault") => {
             matches!(kind, "CastPermission" | "PlayPermission")
@@ -942,9 +942,6 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/replacement.rs", "replacing_rule") => kind == "ZoneRule",
         ("api/host/rules.rs", "banned_for" | "stays_phased_out")
         | ("api/host/symbols.rs", "states_x") => kind == "Prohibition",
-        ("api/host/silent_shapes.rs", "ban_fault") => {
-            matches!(kind, "MaxHandSize" | "Prohibition")
-        }
         ("api/host/play.rs", "tapped_permission_fault" | "free_exile_fault" | "tapped_by_rule") => {
             kind == "CastPermission"
         }
