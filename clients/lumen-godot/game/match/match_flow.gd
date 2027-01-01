@@ -224,6 +224,9 @@ func _context(q: Dictionary) -> UiTypes.DecisionContext:
 	var context := UiTypes.DecisionContext.new()
 	context.label = state.label
 	context.face = state.face_of
+	context.avatar = func(id: String) -> String:
+		var who := state.seat(id)
+		return who.avatar if who else ""
 	context.on_table = state.view.on_table
 	context.ability = state.ability
 	context.trigger = state.trigger

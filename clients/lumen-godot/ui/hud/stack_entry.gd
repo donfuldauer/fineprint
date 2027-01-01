@@ -16,7 +16,7 @@ func fill(next_item: UiTypes.StackItem, next: bool) -> void:
 	item = next_item
 	(%By as Label).text = ("Next · " if next else "") + item.controller
 	(%Title as Label).text = item.title
-	(%To as Label).text = "→ " + ", ".join(item.targets)
+	(%To as Label).text = "→  " + ", ".join(item.targets)
 	UiKit.write(%Say, item.text, 13)
 	(%Say as Control).tooltip_text = item.text
 	accessibility_name = "%s, %s of %s%s%s" % [item.title, item.kind, item.controller, ": " + item.text if item.text else "", ", targets " + ", ".join(item.targets) if item.targets else ""]

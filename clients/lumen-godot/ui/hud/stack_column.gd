@@ -8,6 +8,7 @@ extends Control
 signal hovered(key: String)
 signal opened(item: UiTypes.StackItem)
 
+const GAP := 5.0
 const ENTRY := preload("res://ui/hud/stack_entry.tscn")
 var _order: Array[String] = []
 var _waiting := false
@@ -52,10 +53,10 @@ func _arrange() -> void:
 		var entry := _entries[_order[i]]
 		var height := entry.get_combined_minimum_size().y
 		entry.size = Vector2(size.x, height)
-		entry.glide(Vector2(0, y - (3.2 if i else 0.0)), i, entry.get_meta(&"fresh"))
+		entry.glide(Vector2(0, y), i, entry.get_meta(&"fresh"))
 		entry.set_meta(&"fresh", false)
-		y += height - (3.2 if i else 0.0)
-	custom_minimum_size.y = y
+		y += height + GAP
+	custom_minimum_size.y = maxf(0.0, y - GAP)
 
 func _notification(what: int) -> void:
 	if what != NOTIFICATION_RESIZED: return

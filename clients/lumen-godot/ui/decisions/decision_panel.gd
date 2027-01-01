@@ -47,6 +47,8 @@ class Option:
 	var key := ""
 	var face: CardFace
 	var icon := ""
+	## Illustration of a player, shown in place of the icon.
+	var avatar := ""
 	var style: StringName = &"RichStrong"
 	var glyph_size := 16
 	var press: Callable
@@ -292,6 +294,7 @@ func option(label: String, press: Callable, key := "", icon := "") -> Option:
 	o.key = key
 	o.face = face_of(key) if key else null
 	o.icon = icon
+	o.avatar = avatar_of(key)
 	return o
 
 func row(o: Option) -> OptionRow:
@@ -392,6 +395,7 @@ func keys_of(ids: Array) -> Array[String]:
 	for id: int in ids: out.append(object_key(id))
 	return out
 
+func avatar_of(key: String) -> String: return ctx.avatar.call(key) if key.begins_with("PLAYER") and ctx.avatar.is_valid() else ""
 func face_of(key: String) -> CardFace: return ctx.face.call(key) as CardFace if ctx.face.is_valid() else null
 
 ## The engine's label of a trigger in words. Anything else stays the text that it is, without ids.

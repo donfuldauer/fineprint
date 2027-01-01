@@ -63,15 +63,20 @@ export type Glyphs = (symbol: string, size: number) => SVGSVGElement;
 export function rich(text: string, glyph: Glyphs, size = 16): DocumentFragment {
   const out = document.createDocumentFragment();
   let at = 0;
+  // The symbols of one price stay on one line, with the mark that ends the sentence.
+  let run: HTMLElement | null = null;
   for (const m of text.matchAll(/\{([^{}\s]{1,6})\}/g)) {
     if (m.index > at) out.append(text.slice(at, m.index));
+    if (!run || m.index > at) out.append((run = el("span", "lx-cost")));
     const svg = glyph(m[1], size);
     svg.classList.add("lx-mana");
     svg.removeAttribute("aria-hidden");
     attrs(svg, { role: "img", "aria-label": manaName(m[1]) });
-    out.append(svg);
+    run.append(svg);
     at = m.index + m[0].length;
   }
+  const end = run && /^[.,:;)]/.exec(text.slice(at))?.[0];
+  if (end) { run!.append(end); at += 1; }
   if (at < text.length) out.append(text.slice(at));
   return out;
 }

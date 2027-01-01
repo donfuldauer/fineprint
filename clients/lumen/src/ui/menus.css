@@ -52,7 +52,7 @@
 
 /* --------------------------------------------------------- inner screens */
 .lx-menus .screen { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: radial-gradient(120% 90% at 50% 0, rgb(14 11 20 / .58), rgb(7 5 11 / .92)); animation: lx-fade .35s; }
-.screen .bar { display: flex; align-items: center; gap: 1rem; padding: max(.8rem, env(safe-area-inset-top)) clamp(.9rem, 3vw, 3rem) .6rem; }
+.screen .bar { display: flex; align-items: center; gap: 1rem; padding: max(clamp(.8rem, 2.2vh, 1.5rem), env(safe-area-inset-top)) clamp(.9rem, 3vw, 3rem) clamp(.6rem, 1.5vh, 1rem); }
 .screen .bar h1 { font-size: 1.75rem; color: var(--lx-gold-hi); text-shadow: 0 0 24px rgb(255 190 95 / .35); }
 .screen .bar .sub { margin-left: auto; }
 .screen .scroll { overflow: hidden auto; padding: .5rem clamp(.9rem, 3vw, 3rem) 1.5rem; scrollbar-gutter: stable; }
@@ -81,10 +81,10 @@
 .lx-deck[aria-checked="true"]::after { box-shadow: 0 0 0 2px var(--lx-gold-hi), 0 0 34px color-mix(in srgb, var(--hue) 70%, #ffb54d); }
 .lx-deck[aria-checked="true"] .edge { border-image-source: var(--lx-frame); }
 .play .lower { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 1rem 2.2rem; align-items: start; }
-.play .seats, .play .options { display: grid; grid-template-columns: minmax(0, 1fr); gap: .55rem; }
-.play .lx-segments.wrap { flex: 1 1 0; flex-wrap: wrap; min-width: 0; border-radius: 1.4rem; }
-.play .field:has(.blurb) { flex-wrap: wrap; } .play .field .blurb { flex-basis: 100%; }
-.play .seat { position: relative; display: grid; grid-template-columns: 3.6rem minmax(0, 1fr) auto; align-items: center; gap: .5rem .8rem; padding: .55rem .7rem .55rem .55rem; border-radius: 6px; background: linear-gradient(90deg, color-mix(in srgb, var(--hue) 16%, rgb(20 16 24 / .8)), rgb(18 15 22 / .7)); box-shadow: inset 0 0 0 1px var(--lx-line), inset 0 1px 0 rgb(255 235 190 / .12); }
+.play .seats, .play .options { display: grid; grid-template-columns: minmax(0, 1fr); gap: .8rem; }
+.play .lx-segments.wrap { flex: 0 1 auto; flex-wrap: wrap; min-width: 0; border-radius: 1.4rem; }
+.play .field:has(.blurb) { flex-wrap: wrap; } .play .field .blurb { flex: 1 1 13rem; }
+.play .seat { position: relative; display: grid; grid-template-columns: 3.6rem minmax(0, 1fr) auto; align-items: center; gap: .7rem .9rem; padding: .8rem .9rem; border-radius: 6px; background: linear-gradient(90deg, color-mix(in srgb, var(--hue) 16%, rgb(20 16 24 / .8)), rgb(18 15 22 / .7)); box-shadow: inset 0 0 0 1px var(--lx-line), inset 0 1px 0 rgb(255 235 190 / .12); }
 .seat .cover { width: 3.6rem; height: 3.6rem; border-radius: 4px; }
 .seat .text { display: grid; } .seat .text small { color: var(--lx-dim); } .seat .text b { font: 600 1.02rem/1.2 var(--lx-title); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .seat .switch { display: flex; gap: .3rem; }
@@ -93,7 +93,7 @@
 .seat { grid-template-columns: 3.6rem minmax(0, 1fr) auto; }
 .seat .kind { grid-column: 1 / 3; justify-self: start; } .seat .level { grid-column: 2 / 4; justify-self: end; }
 .seat.human .level { opacity: .3; }
-.places { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .55rem; }
+.places { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .7rem; margin-block: .2rem; }
 .lx .place { display: grid; gap: .3rem; justify-items: center; }
 .place canvas, .place .auto, .ware .view { border-radius: 5px; box-shadow: 0 0 0 1px var(--lx-line), 0 4px 10px #0008; transition: box-shadow .25s, filter .25s, scale .3s var(--lx-ease); }
 .place canvas, .place .auto { aspect-ratio: 16 / 10; height: auto; }
@@ -184,6 +184,7 @@
 .columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.2rem; max-width: var(--column); margin: 0 auto; }
 .columns .card { padding: 1.4rem 1.6rem; display: grid; gap: .55rem; align-content: start; }
 .columns .card.wide { grid-column: 1 / -1; }
+.columns .card > h2:not(:first-child) { margin-top: 1.2rem; }
 .columns h2 { font-size: 1.18rem; color: var(--lx-gold-hi); padding-bottom: .45rem; margin-bottom: .1rem; border-bottom: 1px solid; border-image: linear-gradient(90deg, var(--lx-gold), transparent) 1; }
 .slide { display: grid; grid-template-columns: 6.2rem 1fr 3.2rem; align-items: center; gap: .9rem; } .slide output { text-align: right; color: var(--lx-gold); font-weight: 700; font-variant-numeric: tabular-nums; }
 .file { position: relative; display: flex; align-items: center; gap: .8rem; padding: .55rem .9rem; min-height: var(--lx-touch); border-radius: 4px; background: rgb(6 5 9 / .45); box-shadow: 0 0 0 1px var(--lx-line); color: var(--lx-gold); cursor: pointer; }

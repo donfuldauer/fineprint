@@ -179,6 +179,7 @@ const verdict = (legal: boolean) => ({ legal, failures: [], redacted: false, inv
 function context(deps: UiDeps, send: (a: Answer) => void, change: Partial<DecisionContext> = {}): DecisionContext {
   return {
     label: labelOf, face: (id) => face(OBJECTS[Number(id.replace("OBJ_", ""))]) ?? null, portrait: deps.portrait, manaGlyph: deps.manaGlyph, sound: deps.sound,
+    avatar: (id) => deps.artUrl(heroes[Number(id.slice(7))] ?? ""),
     ability: (object) => (face(OBJECTS[Number(object.slice(4))])?.landColors?.length ? "Add {" + face(OBJECTS[Number(object.slice(4))]).landColors![0] + "}" : "Tap: add one mana"),
     trigger: () => null, effect: (name) => ({ name, text: "" }), cardNames: () => FACES.map((f) => f.name),
     legal: async () => verdict(true), canMulligan: true, casting: null, stack: 0, step: "PRECOMBAT_MAIN", mine: true, send, ...change,
