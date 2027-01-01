@@ -138,7 +138,7 @@ fn mask(c: &Card) -> u8 {
     bits
 }
 /// The rules that the static abilities on the front face of `leader` state.
-fn stated_rules(leader: &Card) -> impl Iterator<Item = &RuleModification> {
+pub(super) fn stated_rules(leader: &Card) -> impl Iterator<Item = &RuleModification> {
     let abilities = leader.faces.first().into_iter().flat_map(|f| &f.abilities);
     let effects = abilities.filter_map(|a| match a {
         AbilityAST::Static(a) => Some(&a.effects),
@@ -412,6 +412,7 @@ mod tests {
         );
         let mut deck = DeckSubmission {
             leader_colors: Default::default(),
+            card_colors: Default::default(),
             main: data
                 .0
                 .iter()

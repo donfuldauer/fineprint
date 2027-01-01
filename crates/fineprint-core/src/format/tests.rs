@@ -115,6 +115,7 @@ fn e(id: &str, n: u32) -> DeckEntry {
 fn deck(main: &[(&str, u32)], side: &[(&str, u32)]) -> DeckSubmission {
     DeckSubmission {
         leader_colors: Default::default(),
+        card_colors: Default::default(),
         sticker_sheets: Vec::new(),
         command_zone: Vec::new(),
         main: main.iter().map(|(i, n)| e(i, *n)).collect(),
@@ -380,6 +381,7 @@ fn req_fmt_001_main_min_and_max() {
     }
     let d = DeckSubmission {
         leader_colors: Default::default(),
+        card_colors: Default::default(),
         sticker_sheets: Vec::new(),
         command_zone: Vec::new(),
         main: big,
@@ -604,6 +606,7 @@ fn req_fmt_001_invalid_count_format_and_merge() {
     // Duplicates merge.
     let d = DeckSubmission {
         leader_colors: Default::default(),
+        card_colors: Default::default(),
         sticker_sheets: Vec::new(),
         command_zone: Vec::new(),
         main: vec![
@@ -643,6 +646,7 @@ fn req_fmt_001_ordering_determinism_and_huge_counts() {
     // Overflow safety: many u32::MAX entries.
     let huge = DeckSubmission {
         leader_colors: Default::default(),
+        card_colors: Default::default(),
         sticker_sheets: Vec::new(),
         command_zone: Vec::new(),
         main: (0..5)
@@ -699,6 +703,7 @@ fn req_fmt_001_nfr_008_property_valid_matches_errors() {
         };
         let d = DeckSubmission {
             leader_colors: Default::default(),
+            card_colors: Default::default(),
             sticker_sheets: Vec::new(),
             command_zone: Vec::new(),
             main: mk(12),

@@ -50,6 +50,7 @@ fn config() -> MatchConfig {
     format.banlist_ref = None;
     let deck = DeckSubmission {
         leader_colors: Default::default(),
+        card_colors: Default::default(),
         sticker_sheets: Vec::new(),
         command_zone: vec![],
         main: vec![DeckEntry {

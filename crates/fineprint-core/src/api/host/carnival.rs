@@ -459,6 +459,7 @@ mod tests {
         let catalog = Catalog((0..10).map(|i| (i.to_string(), ride(i))).collect());
         let mut deck = DeckSubmission {
             leader_colors: Default::default(),
+            card_colors: Default::default(),
             main: vec![],
             sideboard: vec![],
             sticker_sheets: Vec::new(),

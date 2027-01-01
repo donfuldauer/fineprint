@@ -103,6 +103,7 @@ pub const P2: PlayerId = PlayerId::new(2);
 pub fn deck(list: &[(&str, u32)]) -> DeckSubmission {
     DeckSubmission {
         leader_colors: Default::default(),
+        card_colors: Default::default(),
         sticker_sheets: Vec::new(),
         command_zone: Vec::new(),
         main: list

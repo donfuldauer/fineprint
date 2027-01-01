@@ -539,6 +539,28 @@ pub struct DamageHistory {
     pub turns: Option<DamageTurns>,
 }
 
+/// The most names that one `HAS_NAME` can list, enough for those first printed in one expansion.
+pub const MAX_NAMES: usize = 1000;
+
+fn check_name_list(names: &std::collections::BTreeSet<String>) -> JResult<()> {
+    if names.is_empty() || names.len() > MAX_NAMES {
+        return Err(format!("names holds 1 to {MAX_NAMES} names"));
+    }
+    names.iter().try_for_each(|n| check_free_str(n, "a name"))
+}
+
+/// The `names` of `HAS_NAME`: different ones, in order, so that one set has one form.
+fn name_list(v: &Value) -> JResult<std::collections::BTreeSet<String>> {
+    let listed = array_of(v, "names")?.iter().map(|n| free_str(n, "a name"));
+    let listed = listed.collect::<JResult<Vec<_>>>()?;
+    if !listed.is_sorted_by(|a, b| a < b) {
+        return Err("names are in ascending order, each once".into());
+    }
+    let names = listed.into_iter().collect();
+    check_name_list(&names)?;
+    Ok(names)
+}
+
 /// A test on an object or player (REQ-DSL-003, SRS §14.4.0): a boolean `op` node or a `pred`
 /// node with the members its name requires.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -754,6 +776,11 @@ pub enum PredicateAST {
     HasName {
         /// One of the object's names.
         value: WordRef,
+    },
+    /// `HAS_NAME` with `names` (CR 201.2a): one of the object's names is one of these.
+    HasNameIn {
+        /// The names, at most [`MAX_NAMES`].
+        names: std::sync::Arc<std::collections::BTreeSet<String>>,
     },
     /// `HAS_CARD_TYPE` with `value`.
     HasCardType {
@@ -1712,7 +1739,7 @@ impl PredicateAST {
             PredicateAST::CastFromZone { .. } => "CAST_FROM_ZONE",
             PredicateAST::WasCast => "WAS_CAST",
             PredicateAST::HasManaSymbol { .. } => "HAS_MANA_SYMBOL",
-            PredicateAST::HasName { .. } => "HAS_NAME",
+            PredicateAST::HasName { .. } | PredicateAST::HasNameIn { .. } => "HAS_NAME",
             PredicateAST::HasCardType { .. } => "HAS_CARD_TYPE",
             PredicateAST::HasSubtype { .. } => "HAS_SUBTYPE",
             PredicateAST::HasSupertype { .. } => "HAS_SUPERTYPE",
@@ -1970,7 +1997,12 @@ impl PredicateAST {
                 }
                 PredicateAST::HasManaSymbol { symbol }
             }
-            "HAS_NAME" => PredicateAST::HasName { value: word(o)? },
+            "HAS_NAME" => match o.opt("names")? {
+                Some(names) => PredicateAST::HasNameIn {
+                    names: std::sync::Arc::new(name_list(names)?),
+                },
+                None => PredicateAST::HasName { value: word(o)? },
+            },
             "HAS_CARD_TYPE" => PredicateAST::HasCardType { value: word(o)? },
             "HAS_SUBTYPE" => PredicateAST::HasSubtype { value: word(o)? },
             "HAS_SUPERTYPE" => PredicateAST::HasSupertype { value: word(o)? },
@@ -2145,6 +2177,10 @@ impl Members for PredicateAST {
                     return Err(ser::Error::custom("invalid mana symbol"));
                 }
                 m.serialize_entry("symbol", &symbol.to_string())
+            }
+            PredicateAST::HasNameIn { names } => {
+                ser_check(check_name_list(names))?;
+                m.serialize_entry("names", names.as_ref())
             }
             PredicateAST::HasName { value }
             | PredicateAST::HasCardType { value }

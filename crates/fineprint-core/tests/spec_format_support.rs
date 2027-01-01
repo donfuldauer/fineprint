@@ -168,6 +168,7 @@ pub fn entries(list: &[(&str, u32)]) -> Vec<DeckEntry> {
 pub fn deck(main: &[(&str, u32)], side: &[(&str, u32)]) -> DeckSubmission {
     DeckSubmission {
         leader_colors: Default::default(),
+        card_colors: Default::default(),
         sticker_sheets: Vec::new(),
         command_zone: Vec::new(),
         main: entries(main),

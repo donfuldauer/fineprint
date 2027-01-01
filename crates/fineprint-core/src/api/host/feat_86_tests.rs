@@ -189,6 +189,7 @@ fn leader(id: &str, law: Value) -> CardDefinitionDSL {
 fn list(ids: &[(&str, u32)], command: &str) -> DeckSubmission {
     DeckSubmission {
         leader_colors: BTreeMap::new(),
+        card_colors: Default::default(),
         sticker_sheets: vec![],
         command_zone: vec![command.into()],
         main: ids

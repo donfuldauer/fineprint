@@ -353,6 +353,7 @@ fn create(cards: &[CardDefinitionDSL]) -> (RulesEngine, MatchSessionId) {
     });
     let deck = DeckSubmission {
         leader_colors: Default::default(),
+        card_colors: Default::default(),
         sticker_sheets: Vec::new(),
         command_zone: vec![],
         main: main.collect(),
@@ -2037,6 +2038,7 @@ fn cast(abilities: Value, text: Value, alternative: bool, attack: bool) -> (Vec<
     });
     let deck = DeckSubmission {
         leader_colors: Default::default(),
+        card_colors: Default::default(),
         sticker_sheets: Vec::new(),
         command_zone: vec![],
         main: main.into(),
