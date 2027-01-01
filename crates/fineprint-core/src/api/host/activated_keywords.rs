@@ -317,17 +317,12 @@ impl World {
     /// Whether the JSON text of an ability of a card in the match has one of `keys`.
     pub(super) fn uses_text(&self, keys: &[&str]) -> bool {
         let has = |text: String| keys.iter().any(|key| text.contains(key));
-        self.defs.values().any(|d| {
-            d.faces.iter().any(|face| {
-                face.abilities
-                    .iter()
-                    .any(|a| serde_json::to_string(a).is_ok_and(has))
-            })
-        }) || self
-            .play
-            .injected
-            .iter()
-            .any(|r| serde_json::to_string(&r.ability).is_ok_and(has))
+        keys.iter().any(|key| self.texts.has(&self.defs, key))
+            || self
+                .play
+                .injected
+                .iter()
+                .any(|r| serde_json::to_string(&r.ability).is_ok_and(has))
     }
 
     /// CR 702.142a. Remembers the creatures declared as attackers, when a card in the match
@@ -340,18 +335,9 @@ impl World {
                 }
             }
         }
-        let asks = |a: &AbilityAST| match a {
-            AbilityAST::Keyword(k) if k.keyword == "BOAST" => true,
-            // Another ability can grant or state the condition.
-            a => serde_json::to_string(a)
-                .is_ok_and(|s| s.contains(ATTACKED_THIS_TURN) || s.contains("\"BOAST\"")),
-        };
-        if !declaration.is_empty()
-            && self
-                .defs
-                .values()
-                .any(|d| d.faces.iter().any(|f| f.abilities.iter().any(asks)))
-        {
+        // An ability can have, grant or state the condition.
+        let asks = |word| self.texts.has(&self.defs, word);
+        if !declaration.is_empty() && (asks(ATTACKED_THIS_TURN) || asks("\"BOAST\"")) {
             self.play.attacked.extend(declaration.keys().copied());
         }
     }

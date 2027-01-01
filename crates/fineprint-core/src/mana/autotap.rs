@@ -6,6 +6,8 @@
 //! 118.3, 118.3c, 601.2g, 601.2h, 605.3a-c). The input, the rank key and the budget are
 //! documented on the [`mana`](super) module and on [`preview_auto_tap`].
 
+use std::collections::BTreeMap;
+
 use crate::casting::PayState;
 use fineprint_base::ids::{ObjectId, PlayerId};
 
@@ -725,9 +727,17 @@ pub fn preview_auto_tap_on<S: PayState>(
     (stack, cost): (ObjectId, &ManaComponent),
     max_solutions: usize,
 ) -> Vec<AutoTapSolution> {
-    if max_solutions == 0 {
-        return Vec::new();
-    }
+    auto_taps_on(state, player, (stack, cost))
+        .take(max_solutions)
+        .collect()
+}
+
+/// The solutions of [`preview_auto_tap_on`], each checked only when it is asked for.
+pub(crate) fn auto_taps_on<'a, S: PayState>(
+    state: &'a S,
+    player: PlayerId,
+    (stack, cost): (ObjectId, &'a ManaComponent),
+) -> impl Iterator<Item = AutoTapSolution> + 'a {
     let pool = state.mana_pool(player);
     let candidates = preview_auto_tap_with(
         pool,
@@ -738,42 +748,54 @@ pub fn preview_auto_tap_on<S: PayState>(
         MAX_SOLUTIONS,
     );
     let initial = state.available_mana_abilities(player);
-    candidates
-        .into_iter()
-        .filter(|solution| {
-            let mut scratch = state.clone();
-            for a in &solution.activations {
-                let offered =
-                    |(id, name): &(ObjectId, String)| *id == a.source && *name == a.ability_id;
-                if !initial.iter().any(offered)
-                    || output_max(state.mana_output_count(player, a.source, &a.ability_id))
-                        .is_none()
-                    || !scratch.available_mana_abilities(player).iter().any(offered)
-                {
-                    return false;
-                }
-                let count = scratch.mana_output_count(player, a.source, &a.ability_id);
-                if output_max(count).is_none()
-                    || a.output >= count
-                    || scratch
-                        .activate_mana_ability_with_output(
-                            player,
-                            a.source,
-                            &a.ability_id,
-                            a.output,
-                        )
-                        .is_err()
-                {
-                    return false;
-                }
+    // `from` after the activation `a`, if that can be made.
+    let activate = move |from: &S, now: &[(ObjectId, String)], a: &AutoTapActivation| {
+        let offered = |(id, name): &(ObjectId, String)| *id == a.source && *name == a.ability_id;
+        if !initial.iter().any(offered)
+            || output_max(state.mana_output_count(player, a.source, &a.ability_id)).is_none()
+            || !now.iter().any(offered)
+        {
+            return None;
+        }
+        let count = from.mana_output_count(player, a.source, &a.ability_id);
+        if output_max(count).is_none() || a.output >= count {
+            return None;
+        }
+        let mut next = from.clone();
+        let made =
+            next.activate_mana_ability_with_output(player, a.source, &a.ability_id, a.output);
+        made.is_ok().then_some(next)
+    };
+    // Activating takes time and many solutions begin alike: the state after each beginning.
+    let mut reached = BTreeMap::<Vec<(usize, usize)>, Option<S>>::new();
+    // The abilities that each of them offers.
+    let mut offers = BTreeMap::<Vec<(usize, usize)>, Vec<(ObjectId, String)>>::new();
+    candidates.into_iter().filter(move |solution| {
+        let mut made = Vec::new();
+        for a in &solution.activations {
+            let from = reached.get(&made).map_or(Some(state), Option::as_ref);
+            let Some(from) = from else {
+                return false;
+            };
+            let mut next = made.clone();
+            next.push((a.index, a.output));
+            if !reached.contains_key(&next) {
+                let now = offers
+                    .entry(made.clone())
+                    .or_insert_with(|| from.available_mana_abilities(player));
+                let after = activate(from, now, a);
+                reached.insert(next.clone(), after);
             }
-            let after = scratch.mana_pool(player);
-            *after == solution.pool_after(pool)
-                && plan_payment(after, cost, &scratch.purpose(player, stack)).as_ref()
-                    == Some(&solution.plan)
-        })
-        .take(max_solutions)
-        .collect()
+            made = next;
+        }
+        let Some(scratch) = reached.get(&made).map_or(Some(state), Option::as_ref) else {
+            return false;
+        };
+        let after = scratch.mana_pool(player);
+        *after == solution.pool_after(pool)
+            && plan_payment(after, cost, &scratch.purpose(player, stack)).as_ref()
+                == Some(&solution.plan)
+    })
 }
 
 #[cfg(test)]

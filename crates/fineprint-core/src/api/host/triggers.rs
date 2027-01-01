@@ -189,20 +189,26 @@ impl TriggerScan {
         });
         let printed = if live.is_none() {
             world.active_faces_with(id, |player| {
-                self.graveyard_suppressed(player, || world.live_rules())
+                world.may_lose_graveyard_abilities()
+                    && self.graveyard_suppressed(player, || world.live_rules())
             })
         } else {
             Vec::new()
         };
         let mut granted = Vec::new();
+        let none = crate::layers::RuleSet::default();
         if let Some(spell) = world
             .zones
             .object(id)
             .filter(|object| object.zone == ZoneId::Stack)
-            && let Ok(rules) = self
-                .rules
-                .get_or_insert_with(|| world.live_rules())
-                .as_ref()
+            && let Ok(rules) = match world.may_grant_cast_triggers() {
+                true => self
+                    .rules
+                    .get_or_insert_with(|| world.live_rules())
+                    .as_ref(),
+                // Only the spell's own abilities are left.
+                false => Ok(&none),
+            }
         {
             granted = world.granted_cast_triggers(rules, id, spell.controller);
         }
@@ -578,6 +584,10 @@ impl Views<'_> {
         }
     }
     fn all_registrations(&self, v: StateView) -> Vec<TriggerRegistration> {
+        self.at(v).remembering(|| self.read_registrations(v))
+    }
+
+    fn read_registrations(&self, v: StateView) -> Vec<TriggerRegistration> {
         let w = self.at(v);
         let mut regs = w.play.injected.clone();
         regs.extend(w.play.hooks.flow.delayed.registrations());

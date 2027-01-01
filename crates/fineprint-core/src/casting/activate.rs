@@ -330,6 +330,11 @@ impl OwnSymbols {
         self.due.contains(&CostAction::Untap)
     }
 
+    /// Whether a {T} is among them, unpaid.
+    pub(crate) fn taps(&self) -> bool {
+        self.due.contains(&CostAction::Tap)
+    }
+
     /// The unpaid symbols, in listed order.
     pub(super) fn unpaid(&self) -> &[CostAction] {
         &self.due

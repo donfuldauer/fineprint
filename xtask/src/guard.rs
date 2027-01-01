@@ -879,7 +879,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
                 | "CastPermission"
                 | "ZoneRule"
         ),
-        ("api/host/combat.rs", "live_rules") => matches!(
+        ("api/host/combat.rs", "read_live_rules") => matches!(
             kind,
             "AttackCost"
                 | "AttackRestriction"

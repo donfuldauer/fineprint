@@ -1140,8 +1140,29 @@ impl World {
     }
 
     pub(super) fn graveyard_abilities_lost(&self, p: PlayerId) -> bool {
-        self.live_rules()
-            .is_ok_and(|rules| rules.graveyard_abilities_lost(p))
+        self.may_lose_graveyard_abilities()
+            && self
+                .live_rules()
+                .is_ok_and(|rules| rules.graveyard_abilities_lost(p))
+    }
+
+    /// Whether a card of the match or an effect could make cards in graveyards lose their
+    /// abilities. Without one, that needs no look at all rules in force.
+    pub(super) fn may_lose_graveyard_abilities(&self) -> bool {
+        let mut effects = self.play.hooks.flow.post.rule_effects();
+        self.uses_text(&["\"LOSE_ABILITIES\""])
+            || effects.any(|(_, e)| RuleSet::removes_graveyard_abilities(&e.modification))
+    }
+
+    /// Whether a card of the match or an effect could give spells an ability that triggers when
+    /// they are cast. Without one, that needs no look at all rules in force either.
+    pub(super) fn may_grant_cast_triggers(&self) -> bool {
+        let mut effects = self.play.hooks.flow.post.rule_effects();
+        self.uses_text(&["\"GRANT_CAST_TRIGGER\""])
+            || effects.any(|(_, e)| {
+                let action = e.modification.params.get("action");
+                action.is_some_and(|v| v == "GRANT_CAST_TRIGGER")
+            })
     }
 
     // CR 601.2a, 601.2h. Preview and payment test the same spell,

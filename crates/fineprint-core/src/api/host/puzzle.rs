@@ -51,6 +51,8 @@ impl SpellTrial {
             defs: Arc::clone(&self.defs),
             play: Default::default(),
             sba_env: env.clone(),
+            texts: Default::default(),
+            live: Default::default(),
             format: Arc::new(format.clone()),
             start: StartOptions {
                 starting_player: None,

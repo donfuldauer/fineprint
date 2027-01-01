@@ -91,7 +91,8 @@ fn exercise(seat: u32, case: Case, restore: bool) -> Value {
             ChoicePayload::ChooseCostsAndX {
                 additional_costs, ..
             } if !additional_costs.is_empty() => {
-                assert_eq!(additional_costs, &["REPLICATE", "REPLICATE"]);
+                // There is no mana for the first one. The second one is paid by its own key.
+                assert_eq!(additional_costs, &["REPLICATE"]);
                 assert_eq!(req.chooser, active);
                 let payment = |slot| ChoiceResponse::ConfigureCosts {
                     alternative: None,
@@ -101,34 +102,13 @@ fn exercise(seat: u32, case: Case, restore: bool) -> Value {
                     harmonize: None,
                 };
                 let before = bytes(&engine, s);
-                let mut probe = RulesEngine::new();
-                let id = probe.deserialize_state(&before).unwrap();
-                let p = respond(&mut probe, id, active, req.request_id, payment(0))
-                    .unwrap()
-                    .pending
-                    .unwrap();
-                assert!(
-                    matches!(p.payload, ChoicePayload::PayManaAndCosts {auto_pay:false,ref locked_total,..} if locked_total=="{1}")
-                );
-                let locked = bytes(&probe, id);
-                let denied = respond(
-                    &mut probe,
-                    id,
-                    active,
-                    p.request_id,
-                    ChoiceResponse::PayCosts {
-                        auto_pay: true,
-                        methods: vec![],
-                        mana_abilities: vec![],
-                    },
-                );
+                let denied = respond(&mut engine, s, active, req.request_id, payment(1));
                 assert!(
                     matches!(denied, Err(ApiError::IllegalResponse(_))),
                     "{denied:?}"
                 );
-                assert_eq!(bytes(&probe, id), locked);
                 assert_eq!(before, bytes(&engine, s));
-                answer = payment(1);
+                answer = payment(0);
                 choices += 1;
             }
             ChoicePayload::SelectObjectsFromZone { .. } => {

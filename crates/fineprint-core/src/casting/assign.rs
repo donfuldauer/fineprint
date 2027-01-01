@@ -605,7 +605,8 @@ pub(crate) fn shown_choice(node: &CostAST) -> Option<&str> {
     }
 }
 
-fn selector_of(node: &CostAST) -> Option<&ObjectSelectorAST> {
+/// What a cost item picks its objects from.
+pub(crate) fn selector_of(node: &CostAST) -> Option<&ObjectSelectorAST> {
     if shown_choice(node).is_some() {
         return None;
     }

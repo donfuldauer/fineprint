@@ -683,6 +683,8 @@ impl Session {
             replacements: ReplacementRegistry::new(),
             sba_env: StoredSbaEnvironment::default(),
             defs: Arc::new(defs),
+            texts: Default::default(),
+            live: Default::default(),
             format: Arc::new(origin.format.clone()),
             start: StartOptions {
                 starting_player: origin.starting_player,
@@ -868,6 +870,7 @@ impl Session {
                     self.control = self.live.play.control.clone();
                     out.markers
                         .extend(self.live.play.domain.iter().skip(seen.markers).cloned());
+                    self.go_on_from_here();
                     return Ok(out);
                 }
                 Status::Done { state, .. } => {
@@ -904,6 +907,23 @@ impl Session {
         Err(ApiError::Internal(
             "the game did not reach a decision within the run budget".to_owned(),
         ))
+    }
+
+    /// At a grant of priority, lets the next answers run on from there. Otherwise every answer
+    /// would play the whole turn so far again. Only where the recorded world tells everything:
+    /// not in a subgame, a fork or after a sandbox edit, nor once a player left in this chunk.
+    fn go_on_from_here(&mut self) {
+        let Some(chunk) = &mut self.chunk else {
+            return;
+        };
+        let granted = chunk.pending().is_some_and(|q| {
+            q.choice_type == ChoiceType::PriorityAction && fork::boundary(&self.live, q)
+        });
+        if granted && self.parents.is_empty() && self.live.tells_all_since(chunk.base()) {
+            let mut state = self.live.clone();
+            state.play.suspended = Some(ChoiceType::PriorityAction);
+            chunk.go_on_from(state);
+        }
     }
 
     // CR 730.5. Re-run the interrupted parent chunk from its checkpoint,

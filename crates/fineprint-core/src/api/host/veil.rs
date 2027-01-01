@@ -459,6 +459,8 @@ impl World {
             scheduler,
             catalog: _,
             vocabulary: _,
+            texts: _,
+            live: _,
             format: _,
             start: _,
             starting_player: _,
