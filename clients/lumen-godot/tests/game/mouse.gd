@@ -20,6 +20,7 @@ func test() -> void:
 	await _inspect()
 	await _refuse()
 	if await play_until(func() -> bool: return mine() and kind() == "PRIORITY_ACTION" and lit("LAND") != "", "the next land"): await _drag_and_tap()
+	if await play_until(func() -> bool: return mine() and kind() == "PRIORITY_ACTION" and lit("LAND") != "", "a land for the graveyard"): await _open_pile()
 	if await play_until(func() -> bool: return mine() and kind() == "PRIORITY_ACTION" and lit("CREATURE") != "", "a creature to cast"): await _take_back()
 
 func mine() -> bool: return flow().state.is_mine(flow().state.view.turn.activePlayerId)
@@ -94,6 +95,27 @@ func _drag_and_tap() -> void:
 	await drag(over(land), root_size() * Vector2(0.5, 0.5))
 	await until(func() -> bool: return flow().state.view.battlefield.size() > lands, "the dragged land on the table")
 	check(land not in table().hand, "a card that is dropped on the table is played")
+
+## REQ-NFR-003. A graveyard opens even when its top card can be played, and a card below it can be played
+## from there. No card of the set does that, so the view shows a land of the hand under another card.
+func _open_pile() -> void:
+	await wait(0.8)
+	var view := flow().state.view
+	var land := lit("LAND")
+	var card := view.card(land)
+	var other: Dictionary = {}
+	for id in table().hand: if id != land: other = view.card(id)
+	if other.is_empty(): return check(false, "a second card in the hand")
+	view.graveyards[flow().state.viewer] = [other, card]
+	flow().click(other.objectId)
+	await wait(0.6)
+	var sheets := game.hud.get_children().filter(func(n: Node) -> bool: return n is ZoneSheet)
+	check(sheets.size() == 1, "a click on a graveyard opens it")
+	if sheets.is_empty(): return
+	var cards: Array = (sheets[0] as Node).get_node(^"%Grid").get_children()
+	check(cards.size() == 2 and cards[1].accessibility_description == "Can be played", "the land under the top card can be played")
+	(cards[1] as UiButton).pressed.emit()
+	await until(func() -> bool: return flow().state.view.battlefield.any(func(c: Dictionary) -> bool: return c.cardId == card.cardId), "the land from the open graveyard on the table")
 
 func _take_back() -> void:
 	# Payment by hand leaves a moment to change one's mind.

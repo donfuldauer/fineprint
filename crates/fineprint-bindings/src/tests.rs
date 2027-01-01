@@ -533,7 +533,7 @@ fn choice_advice_rejects_stale_requests_and_other_seats() {
     let advice = engine.call("choiceAdvice", args.clone()).unwrap();
     assert_eq!(
         advice,
-        json!({"passWindow":null, "payment":null, "canMulligan":true})
+        json!({"passWindow":null, "payment":null, "canMulligan":true, "shown":[]})
     );
     assert_eq!(engine.call("choiceAdvice", args.clone()).unwrap(), advice);
     assert_eq!(engine.call("serializeState", json!([id])).unwrap(), saved);

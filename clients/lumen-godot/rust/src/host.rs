@@ -178,8 +178,13 @@ pub struct Frame {
     pub casting: Option<String>,
     pub can_cancel: bool,
     pub decisions: u64,
-    /// Library cards that the pending choice is about, by object id. The view doesn't name them.
+    /// Cards that the pending choice lets the person look at, by object id. The view doesn't name
+    /// them.
     pub revealed: Map<String, Value>,
+    /// Those of `revealed` that lie beside the candidates but can't be chosen.
+    pub beside: Vec<Value>,
+    /// For a choice of modes: the place of each in the printed list, and the length of that list.
+    pub mode_places: Vec<(usize, usize)>,
     /// A payment by hand that the engine would accept: `{ answer, sources }`.
     pub payment_preview: Option<Value>,
     /// Chosen modes of stack objects: the place of each in its list, and the length of the list.
@@ -209,7 +214,13 @@ fn mode_lists<'a>(value: &'a Value, into: &mut Vec<Vec<&'a str>>) {
 fn part_of<'a>(value: &'a Value, id: &str) -> Option<&'a Value> {
     match value {
         Value::Array(all) => all.iter().find_map(|v| part_of(v, id)),
-        Value::Object(o) if o.get("id").and_then(Value::as_str) == Some(id) => Some(value),
+        Value::Object(o)
+            if ["id", "abilityId"]
+                .iter()
+                .any(|key| o.get(*key).and_then(Value::as_str) == Some(id)) =>
+        {
+            Some(value)
+        }
         Value::Object(o) => o.values().find_map(|v| part_of(v, id)),
         _ => None,
     }
@@ -232,6 +243,58 @@ pub(crate) fn mode_places(
     chosen.iter().filter_map(place).collect()
 }
 
+/// Everything an effect does is to add mana. Damage or a gift to the spell is more than that.
+fn only_mana(effect: &Value) -> bool {
+    let steps = list(effect);
+    !steps.is_empty()
+        && steps.iter().all(|step| match step["op"].as_str() {
+            Some("NATIVE_EFFECT") => {
+                step["id"] == "native.mana.add" && step["params"]["spellBenefit"].is_null()
+            }
+            Some("CHOOSE_MODE") => {
+                let modes = list(&step["modes"]);
+                !modes.is_empty() && modes.iter().all(|m| only_mana(&m["effect"]))
+            }
+            _ => false,
+        })
+}
+
+/// An ability that costs nothing but the tap, by the id that the engine offers it under.
+pub(crate) fn free_tap(definition: &Value, offered: &str) -> bool {
+    if offered.starts_with("intrinsic:") {
+        return true;
+    }
+    // One ability with several results is offered once for each: "a1.mana.r".
+    let base = offered.split(".mana.").next().unwrap_or(offered);
+    let found = part_of(definition, offered).or_else(|| part_of(definition, base));
+    found.is_some_and(|a| {
+        list(&a["cost"]).len() == 1
+            && a["cost"][0]["cost"] == "TAP_SOURCE"
+            && only_mana(&a["effect"])
+    })
+}
+
+/// A choice of triggers with only one outcome: the same ability of copies of one card, about
+/// nothing else. A label reads "object 5 ability a1".
+pub(crate) fn same_triggers(labels: &[Value], battlefield: &[Value]) -> bool {
+    let read = |label: &Value| {
+        let words: Vec<&str> = label.as_str()?.split(' ').collect();
+        let ["object", number, "ability", ability] = words[..] else {
+            return None;
+        };
+        let id = format!("OBJ_{number}");
+        let card = battlefield
+            .iter()
+            .find(|c| c["objectId"] == id && c["status"]["faceDown"] != true)?;
+        Some((card["cardDefId"].as_str()?.to_owned(), ability.to_owned()))
+    };
+    let mut all = labels.iter().map(read);
+    let Some(Some(first)) = all.next() else {
+        return false;
+    };
+    all.all(|other| other.as_ref() == Some(&first))
+}
+
 /// Only in the person's own turn with an empty stack, so that nobody gives up a turn or an answer
 /// by it.
 fn can_pass_turn(q: &Value, view: &Value) -> bool {
@@ -241,6 +304,28 @@ fn can_pass_turn(q: &Value, view: &Value) -> bool {
         && q["chooser"].as_u64().map(seat_id).as_deref()
             == view["turnInfo"]["activePlayerId"].as_str()
         && list(&view["zones"]["stack"]).is_empty()
+}
+
+/// Cards that lie where the candidates do but can't be chosen, such as the rest of a hand the
+/// person looks at.
+pub(crate) fn beside(q: &Value, shown: &Value) -> Vec<Value> {
+    if q["choiceType"] != "SELECT_OBJECTS_FROM_ZONE" {
+        return Vec::new();
+    }
+    let candidates = list(&q["payload"]["candidates"]).iter();
+    let asked: Vec<String> = candidates.map(|n| format!("OBJ_{n}")).collect();
+    let is_asked = |s: &Value| asked.iter().any(|id| s["card"]["objectId"] == *id);
+    let place = |s: &Value| (s["zone"].clone(), s["card"]["ownerId"].clone());
+    let places: Vec<_> = list(shown)
+        .iter()
+        .filter(|s| is_asked(s))
+        .map(place)
+        .collect();
+    list(shown)
+        .iter()
+        .filter(|s| !is_asked(s) && places.contains(&place(s)))
+        .map(|s| s["card"]["objectId"].clone())
+        .collect()
 }
 
 impl Frame {
@@ -263,6 +348,12 @@ impl Frame {
         // These are left out when there is nothing to say.
         if !self.revealed.is_empty() {
             out["revealed"] = self.revealed.into();
+        }
+        if !self.beside.is_empty() {
+            out["beside"] = self.beside.into();
+        }
+        if !self.mode_places.is_empty() {
+            out["modePlaces"] = json!(self.mode_places);
         }
         if let Some(preview) = self.payment_preview {
             out["paymentPreview"] = preview;
@@ -825,6 +916,27 @@ impl MatchHost {
         {
             return Ok(Some(q["defaultOnTimeout"].clone()));
         }
+        // Nothing fits, and nothing has to.
+        let nothing = |slot: &Value| {
+            list(&slot["legal"]).is_empty() && list(&slot["current"]).is_empty() && slot["min"] == 0
+        };
+        if kind == "CHOOSE_TARGETS" && list(&payload["slots"]).iter().all(nothing) {
+            let targets = vec![json!([]); list(&payload["slots"]).len()];
+            return Ok(Some(json!({ "selectTargets": { "targets": targets } })));
+        }
+        if kind == "SELECT_OBJECTS_FROM_ZONE"
+            && list(&payload["candidates"]).is_empty()
+            && q["min"] == 0
+        {
+            return Ok(Some(json!({ "submitObjectSelection": { "objects": [] } })));
+        }
+        if kind == "ORDER_SIMULTANEOUS_TRIGGERS" {
+            let view = self.view(chooser(q)?)?;
+            let labels = list(&payload["triggers"]);
+            let order: Vec<usize> = (0..labels.len()).collect();
+            return Ok(same_triggers(labels, list(&view["zones"]["battlefield"]))
+                .then(|| json!({ "orderTriggers": { "order": order } })));
+        }
         if kind != "PRIORITY_ACTION" || !self.prefs.auto_pass || payload["canPass"] != true {
             return Ok(None);
         }
@@ -918,13 +1030,53 @@ impl MatchHost {
             {
                 break;
             }
-            let payment = self.advice(&q)?["payment"].take();
+            let mut payment = self.advice(&q)?["payment"].take();
+            if payment.is_null() {
+                payment = self.land_payment(&q)?;
+            }
             if payment.is_null() {
                 break;
             }
             self.submit(&q, &payment)?;
         }
         Ok(())
+    }
+
+    /// The taps of a payment when all of them are lands that cost nothing else, or null. Anything
+    /// with a price stays with the player.
+    fn land_payment(&mut self, q: &Value) -> Result<Value, String> {
+        let payload = &q["payload"];
+        if !list(&payload["methods"]).is_empty() || payload["cancellable"] != true {
+            return Ok(Value::Null);
+        }
+        let Some(mut plan) = self.payment_preview(q, &Value::Null) else {
+            return Ok(Value::Null);
+        };
+        let view = self.view(chooser(q)?)?;
+        for tap in list(&plan["answer"]["payCosts"]["mana_abilities"]) {
+            let id = format!("OBJ_{}", tap[0]);
+            let card = list(&view["zones"]["battlefield"])
+                .iter()
+                .find(|c| c["objectId"] == id);
+            let (Some(card), Some(ability)) = (card, tap[1].as_str()) else {
+                return Ok(Value::Null);
+            };
+            let types = list(&card["evaluatedCharacteristics"]["cardTypes"]);
+            let is = |kind: &str| types.iter().any(|t| *t == kind);
+            // A creature that taps can't attack or block, so that is the player's choice.
+            if card["cardDefId"].is_null() || !is("LAND") || is("CREATURE") {
+                return Ok(Value::Null);
+            }
+            let definition = if ability.starts_with("intrinsic:") {
+                Value::Null
+            } else {
+                self.call("getCardDefinition", json!([card["cardDefId"]]))?
+            };
+            if !free_tap(&definition, ability) {
+                return Ok(Value::Null);
+            }
+        }
+        Ok(plan["answer"].take())
     }
 
     /// Takes back an announced spell (CR 734.1). The engine rolls back at the payment step, so
@@ -1050,15 +1202,19 @@ impl MatchHost {
         }))
     }
 
-    /// Library cards that a person has to choose from or put in order. The engine lets them
-    /// look, but the view never names these objects. Everything that is not clearly such a card
-    /// stays hidden (REQ-CORE-004).
+    /// Cards that a person has to choose from or put in order and that the view does not name.
+    /// `shown` comes from the engine, which tells the chooser only what they may know. Of a
+    /// library, everything that is not clearly such a card stays hidden (REQ-CORE-004).
     pub(crate) fn revealed(
         &mut self,
         q: &Value,
         view: &Value,
+        shown: &Value,
     ) -> Result<Map<String, Value>, String> {
-        let mut out = Map::new();
+        let mut out: Map<String, Value> = list(shown)
+            .iter()
+            .filter_map(|s| Some((s["card"]["objectId"].as_str()?.into(), s["card"].clone())))
+            .collect();
         let order = q["choiceType"] == "ORDER_CARDS";
         let asked = match q["choiceType"].as_str() {
             Some("SELECT_OBJECTS_FROM_ZONE") => list(&q["payload"]["candidates"]),
@@ -1071,7 +1227,7 @@ impl MatchHost {
             .iter()
             .filter_map(Value::as_u64)
             .map(|n| format!("OBJ_{n}"))
-            .filter(|id| !seen.contains(id.as_str()))
+            .filter(|id| !seen.contains(id.as_str()) && !out.contains_key(id))
             .collect();
         if asked.is_empty() {
             return Ok(out);
@@ -1112,8 +1268,37 @@ impl MatchHost {
         Ok(out)
     }
 
+    /// Where the offered modes stand on their card. The engine names them by id and leaves out
+    /// those that can't be chosen.
+    fn offered_modes(&mut self, q: &Value, view: &Value) -> Result<Vec<(usize, usize)>, String> {
+        if q["choiceType"] != "CHOOSE_MODES" {
+            return Ok(Vec::new());
+        }
+        let zones = &view["zones"];
+        let source = q["reason"]["source"].as_u64().map(|n| format!("OBJ_{n}"));
+        let casting = self.casting.as_ref().map(|c| c.object.clone());
+        let card = casting.into_iter().chain(source).find_map(|id| {
+            let piles = ["graveyards", "hands"]
+                .iter()
+                .filter_map(|zone| zones[*zone].as_object());
+            ["stack", "battlefield", "command", "exile"]
+                .iter()
+                .flat_map(|zone| list(&zones[*zone]))
+                .chain(piles.flat_map(Map::values).flat_map(list))
+                .find(|c| c["objectId"] == id)
+                .and_then(|c| c["cardDefId"].as_str())
+        });
+        let Some(card) = card else {
+            return Ok(Vec::new());
+        };
+        let definition = self.call("getCardDefinition", json!([card]))?;
+        let labels = list(&q["payload"]["labels"]);
+        let ids: Vec<&str> = labels.iter().filter_map(Value::as_str).collect();
+        Ok(mode_places(&definition, None, &ids))
+    }
+
     /// Taps that would pay a cost for which the engine suggests nothing itself. The person
-    /// decides; nothing here is ever sent for them (REQ-CAST-001).
+    /// decides, unless every tap is free (`land_payment`, REQ-CAST-001).
     pub(crate) fn payment_preview(&mut self, q: &Value, advice: &Value) -> Option<Value> {
         if q["choiceType"] != "PAY_MANA_AND_COSTS" || !advice["payment"].is_null() {
             return None;
@@ -1233,10 +1418,19 @@ impl MatchHost {
         let view = self.call("getPlayerView", audience.clone())?;
         let advice = if human { self.advice(&q)? } else { Value::Null };
         // Only for the person who decides and looks (REQ-CORE-004).
-        let (revealed, payment_preview) = if human {
-            (self.revealed(&q, &view)?, self.payment_preview(&q, &advice))
+        let (revealed, payment_preview, mode_places) = if human {
+            (
+                self.revealed(&q, &view, &advice["shown"])?,
+                self.payment_preview(&q, &advice),
+                self.offered_modes(&q, &view)?,
+            )
         } else {
-            (Map::new(), None)
+            (Map::new(), None, Vec::new())
+        };
+        let beside = if human {
+            beside(&q, &advice["shown"])
+        } else {
+            Vec::new()
         };
         let can_pass_turn = human && can_pass_turn(&q, &view);
         let stack = self.call("demoStack", audience)?;
@@ -1255,6 +1449,8 @@ impl MatchHost {
             can_cancel: self.casting.is_some() && human,
             decisions: self.decisions,
             revealed,
+            beside,
+            mode_places,
             payment_preview,
             modes,
             can_pass_turn,

@@ -413,7 +413,7 @@ export function createHud(root: HTMLElement, deps: UiDeps, on: HudHandlers): Hud
     },
     inspect,
     detail(face, notes, unread = []) { inspect(null); showDetail(hud, deps, face, { notes, unread: () => unread }); },
-    zone(title, faces, captions, unread) { inspect(null); showZone(hud, deps, title, faces, captions, unread); },
+    zone(title, faces, captions, unread, plays) { inspect(null); showZone(hud, deps, title, faces, captions, unread, plays); },
     handoff(name) {
       dismiss(cover);
       cover = null;

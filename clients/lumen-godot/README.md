@@ -58,6 +58,11 @@ files again. **Use the showcase set** deletes the copy.
 Lines that the engine can't read yet do nothing. Play counts the cards of the chosen decks that have such
 lines and lists them, and the enlarged card names them in the gallery and in a match.
 
+## Graveyards and exile
+
+Click a pile to see its cards. A pile glows when one of them can be played. In the open pile, click a
+glowing card to play it, or right click to read it.
+
 ## Best of 3
 
 With two players, *Play* offers best of 1 or best of 3. The first player with two wins takes the match,
@@ -69,7 +74,8 @@ always choose to start. On a shared device each deck stays covered until its own
 
 *Settings > Play* has automatic pass and automatic payment, and three more stops that are off at first:
 the order of cards that go to a graveyard together, your own spells, and the end step. A pass is never
-automatic while you have mana in your pool. When a game is over, **Save replay** writes its log to a
+automatic while you have mana in your pool. Automatic payment only taps lands that just make mana. Anything
+else is shown first, and **Pay** does it. When a game is over, **Save replay** writes its log to a
 file. That file holds every hidden card, so it is not offered during a game.
 
 ## Open it in the editor

@@ -292,6 +292,29 @@ test("REQ-CORE-004, REQ-ING-008: an enlarged card in a match shows its own unrea
   await expect(sheet).not.toContainText("Not fully read");
 });
 
+test("REQ-NFR-003: an open pile shows which of its cards can be played, and plays them", async ({ page }) => {
+  await fixture(page);
+  await page.evaluate(() => {
+    window.hud = window.createHud(document.body, window.deps, {});
+    window.hud.show();
+    window.played = [];
+    window.hud.zone("Graveyard", ["Alpha", "Beta", "Gamma"].map(window.card), [], [], [null, () => window.played.push("Beta"), null]);
+  });
+  const pile = page.locator(".lx-zone"), detail = page.locator(".lx-detail");
+  await expect(pile.locator(".playable")).toHaveCount(1);
+  // The right button reads a card that a click would play.
+  await button(pile, "Beta, Can be played").click({ button: "right" });
+  await expect(detail.locator("h2")).toHaveText("Beta");
+  await button(detail, "Close").click();
+  expect(await page.evaluate(() => window.played)).toEqual([]);
+  await button(pile, "Alpha").click();
+  await expect(detail.locator("h2")).toHaveText("Alpha");
+  await button(detail, "Close").click();
+  await button(pile, "Beta, Can be played").click();
+  await expect(pile).toHaveCount(0);
+  expect(await page.evaluate(() => window.played)).toEqual(["Beta"]);
+});
+
 test("REQ-ING-008, REQ-NFR-003: a late answer for an earlier deck is dropped, and progress leaves the page alone", async ({ page }) => {
   await fixture(page);
   await page.evaluate((gap) => {

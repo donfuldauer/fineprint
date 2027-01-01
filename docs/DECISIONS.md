@@ -20712,6 +20712,14 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 
 **Alternatives:** a second trigger for the other card (the permanent died only once).
 
+## Lumen — a click on a graveyard or exile pile
+
+**Decision:** while a player has priority, a click on a graveyard or exile pile opens it, also when its top card can be played. Cards that can be played glow in the open pile and a click plays them. The pile glows on the table when any card in it can be played. While targets are chosen, a click on a glowing top card still chooses it.
+
+**Rationale:** REQ-NFR-003. The top card took every click, so the cards below could only be played from the list of actions, and nothing on the table told that they could be.
+
+**Alternatives:** a separate control to open the pile (the count beside the portrait already is one, and it was missed); one click to play the top card (it hides the pile again).
+
 ## Additional costs that can't be paid aren't asked for
 
 **Decision:** the question for the costs of a spell lists only the additional costs that the player could pay together with the rest of the price, a repeatable one as often as it can be paid. If nothing is left to ask, there is no question. The answer names a cost by its place in the list that was asked. Mana the player can still make counts, also from abilities that cost {T} and life. The question stays complete if a mana ability is available that only the player can decide on, if the search reaches its limit, or if not even the plain price looks payable. A cost with a fallback whose first branch can't be paid takes the fallback.
@@ -20735,3 +20743,27 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Rationale:** Legality in a database is as old as the database, so refusing a deck for it would be wrong at times, while the engine's own findings are certain. Losing an unfinished deck costs more than one more state in the list.
 
 **Alternatives:** pass the legality to the engine as its ban list (refuses decks on data that may be old); save only complete decks, as before (no way to stop halfway); several drafts (the decks page already holds unfinished decks).
+
+## Lumen — questions during an unfinished resolution
+
+**Decision:** `choiceAdvice` returns `shown`: the cards that the unfinished resolution moved to a public zone, and hands that it revealed to the chooser, each with its zone. The player view itself still shows the state before the resolution.
+
+**Rationale:** REQ-API-002, REQ-CORE-004. A question such as "put one of the milled cards into your hand" named object ids that no view held, so a client could only show unknown cards. The advice is private to the chooser, and only holds what the chooser may already see.
+
+**Alternatives:** publishing the state in the middle of a resolution as the player view (other players would see it, and a take-back would have to be hidden again); names inside the question (every payload would change).
+
+## Lumen — payments and orders that need no question
+
+**Decision:** with automatic payment on, a cost that can be paid by lands alone is paid without a panel, if each of these abilities costs only the tap and only makes mana. Creatures, damage, a rider on the mana, other payment methods and optional payments still ask. Triggers of the same ability of copies of one card are put in the engine's order without a question. So is a choice of targets or cards that has nothing to choose from and may be empty.
+
+**Rationale:** REQ-CAST-001, REQ-EVENT-002. Every spell from a deck with lands of several colors opened the same panel, and its answer was nearly always the shown taps. Triggers whose texts, sources and causes are alike have one outcome in every order that a player can tell apart. *Settings > Play* turns automatic payment off, and a cast can be taken back until it is on the stack.
+
+**Alternatives:** a stricter plan by the engine only (it offers none when two different lands would do); asking every time (what the sweep found tiresome).
+
+## Lumen — words for what the engine names by an id
+
+**Decision:** panels show the printed line behind a cost, a mode, a trigger or an ability, found by its id and place in the text. If the text doesn't tell for certain which line it is, the panel shows the engine's own words, never a guess.
+
+**Rationale:** REQ-API-002. Labels such as `a.m2` or `ADDITIONAL.a0` say nothing to a player.
+
+**Alternatives:** texts inside the engine's questions (the engine keeps no printed text for them).

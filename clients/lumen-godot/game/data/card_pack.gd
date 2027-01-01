@@ -160,6 +160,11 @@ func face_of(card: Dictionary, loadout: UiTypes.Loadout = null) -> CardFace:
 	var now: Variant = card.get("evaluatedCharacteristics")
 	if not card.get("cardDefId") is String or not now is Dictionary: return null
 	var face := printed(card.cardDefId, loadout)
+	# A card that shows its other side reads as that side.
+	var side := CardReading.shown_side(face.name, face.text, str(now.get("name")))
+	if side[0] != face.name and not face.name.begins_with(side[0] + " // "):
+		face.name = side[0]
+		face.text = side[1]
 	# A token that an effect defines isn't in the pack, and its id is only a hash.
 	if _text(meta(card.cardDefId).get("name"), LONGEST_NAME) == "":
 		var given := _text(now.get("name"), LONGEST_NAME)

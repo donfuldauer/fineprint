@@ -5,7 +5,7 @@
 import type { CardView, Deck } from "@fineprint/wasm";
 import type { BattlefieldId, CardFace, CardStyle, ManaColor, Rarity } from "../contracts";
 import type { DeckListing, Loadout } from "../ui/contract";
-import { landColors } from "./reading";
+import { landColors, shownSide } from "./reading";
 
 /** Presentation data that comes with a card database. Everything is optional for imports. */
 export interface CardMeta {
@@ -145,11 +145,15 @@ export function faceOf(view: CardView, pack: Pack, loadout?: Loadout): CardFace 
   // A land that lost its own abilities makes only what its land types say.
   const able = c.abilities.some((a) => a.kind !== "KEYWORD");
   const supertypes = base.typeLine.split("—")[0].match(/\b(Token|Basic|Legendary|Snow|World|Ongoing)\b/g) ?? [];
+  // A card that shows its other side reads as that side.
+  const side = shownSide(base.name, base.text, (c as { name?: string | null }).name ?? undefined);
+  const turned = side.name !== base.name && !base.name.startsWith(side.name + " // ");
   const line = [[...supertypes, ...types.map((t) => t[0] + t.slice(1).toLowerCase())].join(" "), subtypes.join(" ")].filter(Boolean).join(" — ");
   return {
     ...base,
     // A token that an effect defines isn't in the pack, and its id is only a hash.
     name: short(pack.cards?.[view.cardDefId]?.name, NAME) || spoken(c.name) || base.name,
+    ...(turned ? side : {}),
     cost: base.cost || (c.manaCost ?? ""),
     colors: COLORS.filter((k) => c.colors.includes(k)),
     types: types.length ? types : base.types,

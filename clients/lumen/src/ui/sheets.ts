@@ -104,23 +104,26 @@ export function showDetail(host: HTMLElement, deps: UiDeps, first: CardFace, opt
   return sheet;
 }
 
-export function showZone(host: HTMLElement, deps: UiDeps, title: string, faces: CardFace[], captions: string[] = [], unread: string[][] = []) {
+export function showZone(host: HTMLElement, deps: UiDeps, title: string, faces: CardFace[], captions: string[] = [], unread: string[][] = [], plays: ((() => void) | null)[] = []) {
   const sheet = modal(host, "lx-zone", title);
   sounds(sheet, deps.sound);
   const grid = el("div", "grid");
   faces.forEach((face, i) => {
-    const b = button("lx-pickcard", () => {
+    const play = plays[i], caption = play ? "Can be played" : captions[i];
+    const read = () => {
       let at = i;
       showDetail(host, deps, face, { browse: (by) => faces[(at = (at + by + faces.length) % faces.length)], unread: () => unread[at] ?? [] });
-    }, picture(deps.portrait, face, 210), captions[i] && el("small", "caption", captions[i]));
-    b.setAttribute("aria-label", [face.name, captions[i]].filter(Boolean).join(", "));
+    };
+    const b = button("lx-pickcard" + (play ? " playable" : ""), play ? () => { sheet.close(); play(); } : read, picture(deps.portrait, face, 210), caption && el("small", "caption", caption));
+    if (play) b.addEventListener("contextmenu", (e) => { e.preventDefault(); read(); });
+    b.setAttribute("aria-label", [face.name, caption].filter(Boolean).join(", "));
     b.style.setProperty("--i", String(Math.min(i, 16)));
     grid.append(tilt(b, 8));
   });
   if (!faces.length) grid.append(el("p", "empty", "No cards here yet."));
   const close = iconButton("close", "Close", () => sheet.close(), "close");
   close.dataset.sfx = "back";
-  sheet.append(el("div", "layout", el("header", "", el("h2", "", title), el("p", "lx-hint", plural(faces.length, "card"))), divider(), grid), close);
+  sheet.append(el("div", "layout", el("header", "", el("h2", "", title), el("p", "lx-hint", plural(faces.length, "card") + (plays.some(Boolean) ? ". Click a glowing card to play it, right click to read it." : ""))), divider(), grid), close);
   open(sheet);
   return sheet;
 }

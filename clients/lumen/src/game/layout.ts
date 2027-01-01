@@ -41,8 +41,10 @@ export function pile(seat: string, s: Seating, zone: "library" | "graveyard" | "
   const depth = { library: 0, graveyard: 1, exile: 2, command: 3 }[zone];
   // A tall table has no room at the sides, so piles lie in the corners behind the lands.
   if (s.tall && (a.near || s.far.length === 1)) return pose((a.near ? -3.75 : -4.1) + depth * 0.85, 0.08, a.near ? 5.55 : -5.5, 0.7, flat(a.near ? 0 : Math.PI));
-  if (a.near) return pose(7.75 + (depth === 2 ? 1.05 : 0), 0.08, zone === "command" ? -0.1 : 3.45 - Math.min(depth, 1) * 1.45, 0.82);
-  if (s.far.length === 1) return pose(-7.75 - (depth === 2 ? 1.05 : 0), 0.08, zone === "command" ? 0.35 : -3.1 + Math.min(depth, 1) * 1.45, 0.82, flat(Math.PI));
+  // One column between the rows and the raised edge of the table. A second one would lie under the edge.
+  // The library stands tall and needs a wider gap, or it hides a part of the graveyard.
+  if (a.near) return pose(7.75, 0.08, 3.42 - depth * 1.22 + (depth ? 0 : 0.13), 0.82);
+  if (s.far.length === 1) return pose(-7.75, 0.08, -3.3 + depth * 1.22, 0.82, flat(Math.PI));
   return pose(a.x - a.half + 0.35 + depth * 0.62, 0.08, s.tall ? -5.2 : -4.55, 0.42, flat(Math.PI));
 }
 /** Where a seat's hand is held, for cards that come and go unseen. */

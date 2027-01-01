@@ -491,6 +491,11 @@ export interface ChoiceAdvice {
   passWindow: "empty" | "mana" | "abilities" | null;
   payment: Answer | null;
   canMulligan: boolean;
+  /**
+   * Cards that the unfinished resolution has shown this seat and that its view, from before the
+   * resolution, lacks. A card of another hand has an object id only when the question names it.
+   */
+  shown: { zone: "hands" | "graveyards" | "battlefield" | "exile" | "command"; card: CardView }[];
 }
 
 const adviceForChoice = Symbol();

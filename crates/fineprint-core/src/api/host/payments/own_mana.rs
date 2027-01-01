@@ -3,7 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 //! What some mana abilities make that only their costs, a choice or an earlier note settles, and
-//! rules that change how mana is made, spent or lost (CR 106, 118, 605).
+//! rules that change how mana is made, spent or lost (CR 106, 605).
 
 use super::*;
 use crate::mana::ManaRestriction;

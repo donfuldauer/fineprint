@@ -387,10 +387,11 @@ func detail(face: CardFace, notes := PackedStringArray(), unread := PackedString
 	inspect(null)
 	DetailSheet.show_card(self, face, notes, [], 0, false, func(_face: CardFace) -> PackedStringArray: return unread)
 
-## `unread` is func(face: CardFace) -> PackedStringArray.
-func zone(title: String, faces: Array[CardFace], unread := Callable()) -> void:
+## `unread` is func(face: CardFace) -> PackedStringArray. `plays` has one entry per face, valid when a
+## click plays the card.
+func zone(title: String, faces: Array[CardFace], unread := Callable(), plays: Array[Callable] = []) -> void:
 	inspect(null)
-	ZoneSheet.show_zone(self, title, faces, unread)
+	ZoneSheet.show_zone(self, title, faces, unread, plays)
 
 ## Covers everything until the named player has the device. "" removes the cover.
 func handoff(name_of_player: String) -> void:

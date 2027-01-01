@@ -27,8 +27,15 @@ export interface Frame {
   casting: string | null;
   canCancel: boolean;
   decisions: number;
-  /** Library cards this decision lets the viewer look at, by object id. Left out when there are none. */
+  /**
+   * Cards this decision lets the viewer look at and that the view does not hold, by object id: from a
+   * library, from another hand, or moved by the effect that is still at work. Left out when there are none.
+   */
   revealed?: Record<string, CardView>;
+  /** Those of `revealed` that lie beside the candidates but can't be chosen. */
+  beside?: string[];
+  /** For a choice of modes: place in the printed list and length of that list, one entry per label. */
+  modePlaces?: [number, number][];
   /** Taps that would pay the cost, when the engine proposes no payment itself. Never sent by itself. */
   paymentPreview?: PaymentPreview;
   /**

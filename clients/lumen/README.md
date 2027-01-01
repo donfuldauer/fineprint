@@ -32,6 +32,7 @@ The [desktop app](desktop/README.md) wraps the same build for Linux, Windows and
 | Click a glowing card, or drag it onto the table | Play it, or choose it |
 | Right click, or hold on a touch screen | Full card with notes on its keywords |
 | Click a portrait | Choose that player, or look through a graveyard |
+| Click a graveyard or exile | See its cards. A glowing one can be played: click it, or right click to read it |
 | Click a library | See the cards in it that you know |
 | Space or Enter | Confirm the suggested answer |
 | Escape | Take back the spell you are announcing, or open the match menu |
@@ -50,8 +51,10 @@ Every decision is also a panel that works with the keyboard and a screen reader.
   at the end of an opponent's turn. It never passes while you have mana left. The settings can add
   stops on your own spells and at every end step. Turn it off there or beside the table.
 - **Graveyard order** is only asked for when you turn it on in the settings.
-- **Paying:** when the engine has no safe plan, the panel shows which lands would pay the cost and
-  taps them with one click.
+- **Paying:** lands that only make mana tap by themselves. If a creature, damage or another price would be
+  involved, the panel shows what would tap, and **Pay** does it. The settings can turn this off.
+- **Every question** names the card that asks and shows its text. Cards that an effect has just revealed or
+  put into a graveyard are shown too.
 - **Save replay** after a game writes `lumen-match.fpreplay`. It is not offered earlier, because the
   file holds the whole game, hidden cards included.
 - **When the engine fails,** try the call again or go back to the menu. The cards load into a fresh engine.

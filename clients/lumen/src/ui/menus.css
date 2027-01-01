@@ -157,6 +157,7 @@
 .treatment:hover .lx-card { translate: 0 -3px; }
 .treatment[aria-checked="true"] { color: var(--lx-gold-hi); } .treatment[aria-checked="true"] .lx-card { box-shadow: 0 0 0 2px var(--lx-gold-hi), 0 0 14px rgb(255 190 95 / .6); }
 .lx-zone .layout { width: min(74rem, 100%); align-self: start; display: grid; gap: 1rem; padding: 1rem clamp(0rem, 3vw, 3rem); }
+.lx-zone .lx-pickcard.playable .lx-card { box-shadow: 0 0 0 3px var(--lx-gold-hi); filter: drop-shadow(0 0 16px rgb(255 190 95 / .8)); } .lx-zone .playable .caption { color: var(--lx-gold); }
 .lx-zone header { text-align: center; } .lx-zone h2 { font-size: 1.7rem; color: var(--lx-gold-hi); }
 .lx-zone .grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 1.1rem; } .lx-zone .lx-pickcard { width: min(10.5rem, 28vw); }
 .lx-ask .box { width: min(26rem, 100%); padding: 1.7rem; display: grid; gap: .9rem; text-align: center; } .lx-ask h2 { font-size: 1.35rem; color: var(--lx-gold-hi); }

@@ -618,6 +618,7 @@ export class Table implements Updatable {
       const onTable = zones.has(id);
       const fight = combat(c);
       let halo: Halo = halos?.get(id) ?? "none";
+      if (halo === "none" && this.decision?.kind === "PRIORITY_ACTION" && this.pileOf(id).some((below) => halos!.has(below.objectId))) halo = "playable";
       if (halo === "none" && onTable) halo = fight.attacking ? "attacking" : fight.blocking.length ? "blocking" : "none";
       if (this.lit.has(id)) halo = "source";
       actor.card.setStatus({
@@ -704,6 +705,12 @@ export class Table implements Updatable {
     const exile = z.exile.find((c) => c.objectId === id);
     if (exile) return { zone: "exile", seat: exile.ownerId };
     return null;
+  }
+  /** All cards of the graveyard or exile pile that a card lies in. */
+  private pileOf(id: string): CardView[] {
+    const at = this.zoneOf(id), z = this.view?.zones;
+    if (!at || !z) return [];
+    return at.zone === "graveyard" ? z.graveyards[at.seat] : z.exile.filter((c) => c.ownerId === at.seat);
   }
   get hoveredId() {
     return this.hovered;

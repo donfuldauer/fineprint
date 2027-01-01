@@ -246,6 +246,28 @@ test("REQ-NFR-003: a tall window gets a narrow table with large cards", async ()
   for (const seat of ["a", "b"]) for (const zone of ["library", "graveyard", "exile"]) expect(Math.abs(pile(seat, seats, zone).position.x)).toBeLessThan(4.6);
 });
 
+test("REQ-NFR-003: no pile lies under the raised edge of a table or on another pile", async () => {
+  const { pile, seating } = await server.ssrLoadModule("/src/game/layout.ts");
+  const { INNER } = await server.ssrLoadModule("/src/battlefields/ziggurat/table.ts");
+  const { OUTLINE: deck, inside } = await server.ssrLoadModule("/src/battlefields/neon/deck.ts");
+  const { OUTLINE: slab } = await server.ssrLoadModule("/src/battlefields/meridian/table.ts");
+  for (const tall of [false, true]) for (const count of [2, 3, 4]) {
+    const players = Array.from({ length: count }, (_, i) => ({ playerId: `p${i}` }));
+    const seats = seating({ players }, "p0", tall), seen = [];
+    for (const { playerId } of players) for (const zone of ["library", "graveyard", "exile", "command"]) {
+      const { position: { x, z }, scale } = pile(playerId, seats, zone), w = scale / 2, h = scale * 0.7;
+      const name = `${tall ? "tall" : "wide"}, ${count} players, ${playerId}: ${zone}`;
+      expect(Math.abs(x) + w, name).toBeLessThan(INNER[0]);
+      expect(Math.abs(z) + h, name).toBeLessThan(INNER[1]);
+      // The frame of these two reaches 0.2 inwards.
+      for (const outline of [deck, slab]) for (const dx of [-w - 0.2, w + 0.2]) for (const dz of [-h - 0.2, h + 0.2])
+        expect(inside(outline, x + dx, z + dz), name).toBe(true);
+      for (const o of seen) expect(Math.abs(x - o.x) >= w + o.w || Math.abs(z - o.z) >= h + o.h, `${name} and ${o.name}`).toBe(true);
+      seen.push({ name, x, z, w, h });
+    }
+  }
+});
+
 test("REQ-FMT-001: validating drafts never changes the active match", async () => {
   const { host, frame } = match([true, false]);
   const draft = structuredClone(pack.decks[0].deck);

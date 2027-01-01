@@ -17,7 +17,7 @@ func _build() -> void:
 	for a: Variant in _actions:
 		var key := _key(a)
 		if key: _by_key.get_or_add(key, []).append(a)
-		var words := _describe(a, named.get(key, ""))
+		var words := _describe(a, named.get(key, ""), key)
 		var o := option(words[0], submit.bind(a), key, "activated")
 		o.sub = words[1]
 		o.glyph_size = 13
@@ -55,18 +55,22 @@ func _key(a: Variant) -> String:
 	if a is Dictionary: for type: String in ["playLand", "initiateCast", "activate", "specialAction"]: if type in a: return object_key(a[type].object)
 	return ""
 
-func _describe(a: Variant, named: String) -> PackedStringArray:
+## The table can hold two cards of one name, so only a card with two sides leaves out the number.
+func _side(key: String, named: String, index: int) -> String:
+	var name: String = ctx.side.call(key, index) if ctx.side.is_valid() else ""
+	return name if name else named + " (side %d)" % (index + 1) if index else named
+
+func _describe(a: Variant, named: String, key: String) -> PackedStringArray:
 	if a is String: return [UiKit.words(a), ""]
-	if "playLand" in a: return ["Play " + named, "Side %d" % (a.playLand.face_index + 1) if a.playLand.get("face_index", 0) else "Land for the turn"]
+	if "playLand" in a: return ["Play " + _side(key, named, a.playLand.get("face_index", 0)), "Land for the turn"]
 	if "initiateCast" in a:
 		var c: Dictionary = a.initiateCast
-		var how := PackedStringArray()
-		if c.get("face_index", 0): how.append("Side %d" % (c.face_index + 1))
-		if str(c.get("cast_mode", "NORMAL")).to_upper() != "NORMAL": how.append(UiKit.words(c.cast_mode))
-		return ["Cast " + named, " · ".join(how)]
+		var way := str(c.get("cast_mode", "NORMAL")).to_upper()
+		return ["Cast " + _side(key, named, c.get("face_index", 0)), UiWords.WAYS[way] if way in UiWords.WAYS else cost_lines(way, key)[0]]
 	if "activate" in a: return [named, ctx.ability.call(object_key(a.activate.object), a.activate.ability_id)]
 	# Its object is the permission, not a card.
 	if "specialAction" in a and a.specialAction.kind == "PLAY_FROM_OUTSIDE": return ["Play a card from outside the game", ""]
+	if "specialAction" in a and a.specialAction.kind in ["UNLOCK_LEFT", "UNLOCK_RIGHT"]: return ["Unlock " + _side(key, named, int(a.specialAction.kind == "UNLOCK_RIGHT")), ""]
 	if "specialAction" in a: return [UiKit.words(a.specialAction.kind), named]
 	return [UiKit.words(a.keys()[0]), ""]
 

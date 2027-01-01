@@ -152,7 +152,8 @@ test("REQ-FMT-001: one long wall with filters, inspection and leader selection",
   await expect(detail).toBeVisible();
   await button(detail, "Close").click();
   await button(builder, "Close deck builder").click();
-
+  // A closed dialog leaves the page a moment later.
+  await expect(page.getByLabel("Deck format")).toHaveCount(1);
   await page.getByLabel("Deck format").selectOption("leader");
   const supplied = pack.byFormat.leader[0], leader = pack.cards[supplied.deck.commandZone[0]].name;
   await button(page, "Edit a copy of " + supplied.name).click();

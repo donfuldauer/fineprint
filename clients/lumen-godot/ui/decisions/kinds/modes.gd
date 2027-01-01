@@ -14,7 +14,6 @@ func _layout() -> String: return "wide"
 
 func _build() -> void:
 	title("Choose one" if low == 1 and high == 1 else span(low, high))
-	origin()
 	var labels: Array = payload.labels
 	if ctx.mode.is_valid(): labels = range(labels.size()).map(func(i: int) -> String: return ctx.mode.call(source, payload.labels, i))
 	_repeats = payload.get("repeatsAllowed", false)
@@ -23,6 +22,8 @@ func _build() -> void:
 	_split.add_theme_constant_override(&"separation", 48)
 	body.add_child(_split)
 	var face := face_of(source) if source else null
+	# The picture tells what the card says.
+	origin(face == null)
 	if face:
 		_picture = CardPicture.new(face, 240)
 		_picture.size_flags_horizontal = SIZE_SHRINK_CENTER

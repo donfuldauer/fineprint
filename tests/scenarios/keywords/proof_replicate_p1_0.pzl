@@ -83,20 +83,6 @@
     },
     {
       "expect": {
-        "choiceType": "CHOOSE_COSTS_AND_X",
-        "chooser": "p1"
-      },
-      "answer": {
-        "type": "CONFIGURE_COSTS",
-        "alternative": null,
-        "additional": [],
-        "x": null,
-        "symbol_options": [],
-        "harmonize": null
-      }
-    },
-    {
-      "expect": {
         "choiceType": "PAY_MANA_AND_COSTS",
         "chooser": "p1"
       },
