@@ -294,9 +294,13 @@ impl SpellTrial {
         object: ObjectId,
         player: PlayerId,
         face_index: u32,
+        catalog: &BTreeMap<String, CardDefinitionDSL>,
     ) -> Result<Self, String> {
         let card = self.zones.object(object).ok_or("missing land")?.card;
         let mut world = self.world(card)?;
+        if !catalog.is_empty() {
+            Arc::make_mut(&mut world.catalog).extend(catalog.clone());
+        }
         world.trial_name_catalog(card, face_index)?;
         if face_index == 1 {
             world.play.play_back = Some(object);

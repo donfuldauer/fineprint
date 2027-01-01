@@ -485,7 +485,7 @@ impl World {
             | Destination::BattlefieldAttacking => ZoneKind::Hand,
             Destination::Library | Destination::RandomTop(_) => ZoneKind::Library,
             Destination::Graveyard => ZoneKind::Graveyard,
-            Destination::Exile => ZoneKind::Exile,
+            Destination::Exile | Destination::ExileFaceDown => ZoneKind::Exile,
         };
         let prefix = if let Destination::RandomTop(n) = destination {
             let width = (n.get() as usize).min(self.library(p).len().saturating_add(count));
@@ -504,6 +504,7 @@ impl World {
                 .insert(card, def.definition_hash.clone());
             Arc::make_mut(&mut self.defs).insert(card, def);
             let mut request = MoveRequest::new(to);
+            request.face_down = matches!(destination, Destination::ExileFaceDown);
             if let Some(older) = prefix {
                 // Insert among the old prefix and earlier insertions.
                 // Each possible final ordered sample has equal weight.

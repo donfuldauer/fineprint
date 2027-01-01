@@ -380,6 +380,13 @@ fn unpaid_entry(ability: &AbilityAST) -> bool {
         && matches!(set.get("paymentCount"),Some(FilterValue::Int(n)) if *n>0)
 }
 
+/// Whether the permanent makes cards outside the game as it enters.
+fn makes_cards_on_entry(ability: &AbilityAST) -> bool {
+    use fineprint_dsl::ability::EventKind;
+    matches!(ability, AbilityAST::Replacement(rule) if rule.matcher.event == EventKind::Enters)
+        && serde_json::to_string(ability).is_ok_and(|text| text.contains("\"native.digital\""))
+}
+
 // A draft must see the same sealed spellbook entries when its exported
 // scenario is loaded in a fresh host. Include them as real library cards.
 fn generate(
@@ -634,6 +641,11 @@ fn generate(
         // ability between the preview and the replay (CR 604.3, 704.5f).
         doc["players"][0]["zones"]["library"] = json!([]);
         doc["players"][1]["zones"] = json!({});
+        // CR 614.12. What it makes as it enters has to be known, like the cards that a spell makes.
+        if plan.result.abilities.iter().any(makes_cards_on_entry) {
+            let made = library.iter().filter(|card| **card != id);
+            doc["players"][1]["zones"]["library"] = json!(made.collect::<Vec<_>>());
+        }
     }
     if combat {
         doc["turn"]["phase"] = json!("COMBAT");

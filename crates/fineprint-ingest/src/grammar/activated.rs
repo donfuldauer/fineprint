@@ -3400,11 +3400,16 @@ fn compile_sections(
             if line.ast.is_empty() || !line.mode_costs.is_empty() || !line.residue.is_empty() {
                 return None;
             }
+            let played = line.supports_native();
             line.ast = line
                 .ast
                 .iter()
                 .map(|a| at_threshold(a, &gate))
                 .collect::<Option<_>>()?;
+            // An ability that the section grants has its own instructions, as in any other grant.
+            if played {
+                line.required_native = native_dependencies(&line.ast);
+            }
             has_body = true;
         }
         // Printed station stats are stored on the face when the final
@@ -5055,7 +5060,14 @@ mod tests {
             "{2}: Gain 8 life.",
             "{3}{U}, {T}, Pay 4 life, Sacrifice a creature: Draw cards equal to the sacrificed creature's power. Activate only as a sorcery.",
         );
-        for (text, is_level) in [(station, false), (level, true), (paid.as_str(), false)] {
+        let counted = "{U}, {T}: Add {U} for each artifact you control.";
+        let counted = station.replace("{2}: Gain 8 life.", counted);
+        for (text, is_level) in [
+            (station, false),
+            (level, true),
+            (paid.as_str(), false),
+            (counted.as_str(), false),
+        ] {
             let record = source(text, is_level);
             let card = grammar.parse(&record);
             assert!(card.fully_parsed(), "{card:?}");

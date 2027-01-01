@@ -1965,6 +1965,22 @@ fn link_one(
     Some(())
 }
 
+/// Whether `i` makes cards in another zone than exile, which the instructions after it exile.
+fn makes_card(i: Option<&fineprint_dsl::effect::Instruction>) -> bool {
+    use fineprint_dsl::effect::Instruction;
+    let Some(Instruction::NativeEffect(call)) = i else {
+        return false;
+    };
+    let text = |key: &str| call.params.get(key).and_then(serde_json::Value::as_str);
+    call.id == "native.digital"
+        && matches!(
+            text("kind"),
+            Some("DRAFT" | "CONJURE" | "CONJURE_FROM_BOOK" | "DUPLICATE" | "SEEK")
+        )
+        && !matches!(text("zone"), Some("EXILE" | "EXILE_FACE_DOWN"))
+        && text("thenMoveTo").is_none()
+}
+
 /// Makes the one exile action of `effect` file its cards under `link`.
 fn link_exile(
     effect: &mut Vec<fineprint_dsl::effect::Instruction>,
@@ -2002,6 +2018,17 @@ fn link_exile(
             | Instruction::ChooseFrom { body, .. } => link_exile(body, link, chosen),
             _ => None,
         };
+    }
+    // CR 607.2a. A card that is made first and then exiled.
+    if let Some(Instruction::FollowMove { body, .. }) = effect.get_mut(start)
+        && chosen
+        && alone
+        && makes_card(body.first())
+    {
+        let mut then = body.split_off(1);
+        link_exile(&mut then, link, chosen)?;
+        body.append(&mut then);
+        return Some(());
     }
     let sequence = effect;
     // The cards that a search finds are known only after it.

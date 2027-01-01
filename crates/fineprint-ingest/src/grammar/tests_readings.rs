@@ -332,6 +332,57 @@ fn cards_exiled_face_down_can_be_looked_at_and_linked() {
     assert_eq!(&read[0][0]["linkIds"], &json!([link]));
 }
 
+/// REQ-ING-006, CR 607.2a. A card that is made and then exiled is linked, also as the permanent
+/// enters. One that is made in exile isn't moved there.
+#[test]
+fn a_card_made_and_then_exiled_is_linked() {
+    let text = "When this creature enters, call a card and exile it.";
+    let make = |zone: &str| {
+        json!({"op":"NATIVE_EFFECT","id":"native.digital","version":1,
+            "params":{"kind":"CONJURE","name":"~","zone":zone}})
+    };
+    let gone =
+        |bind: &str| json!({"op":"MOVE","objects":{"ref":"BOUND","var":bind},"toZone":"EXILE"});
+    let mut hidden = gone("$d");
+    hidden["faceDown"] = json!(true);
+    let follow = |bind: &str, body: Value| json!({"op":"FOLLOW_MOVE","bind":bind,"body":body});
+    let reader = json!({"kind":"ACTIVATED","abilityId":"@","cost":[{"cost":"TAP_SOURCE"}],
+        "effect":[{"op":"MOVE","objects":shared(),"toZone":"HAND"}]});
+    let look = json!({"op":"LOOK_AT","objects":{"ref":"BOUND","var":"$e"},
+        "player":{"ref":"CONTROLLER"}});
+    let trigger = |steps: Value| {
+        json!({"kind":"TRIGGERED","abilityId":"@","functionsIn":["BATTLEFIELD"],
+            "trigger":{"mode":"EVENT","event":{"kind":"ENTERS","subject":{"ref":"SELF"}}},
+            "effect":steps})
+    };
+    let plain = follow("$d", json!([make("HAND"), hidden]));
+    let inner = follow("$e", json!([gone("$d"), look]));
+    let entering = json!({"kind":"REPLACEMENT","abilityId":"@",
+        "match":{"event":"ENTERS","affected":{"ref":"SELF"}},
+        "replaceWith":[{"op":"INSTEAD","instructions":[plain.clone()]}]});
+    for (node, linked) in [
+        (trigger(json!([plain])), true),
+        (
+            trigger(json!([follow("$d", json!([make("HAND"), inner]))])),
+            true,
+        ),
+        (entering, true),
+        (
+            trigger(json!([follow("$d", json!([make("EXILE"), gone("$d")]))])),
+            false,
+        ),
+    ] {
+        let made = line(0, text, ("abilities", json!([node.clone()])));
+        let reads = line(1, ODD, ("abilities", json!([reader])));
+        let read = lines_of(&format!("{text}\n{ODD}"), &[made, reads]);
+        let link = &read[1][0]["effect"][0]["objects"]["linkId"];
+        assert_eq!(link.is_string(), linked, "{node} {read:?}");
+        if linked {
+            assert_eq!(&read[0][0]["linkIds"], &json!([link]));
+        }
+    }
+}
+
 /// REQ-ING-006, CR 706.3. A row of a result table can name two results.
 #[test]
 fn a_result_row_names_two_results() {

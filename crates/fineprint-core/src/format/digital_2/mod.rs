@@ -179,6 +179,8 @@ pub(crate) enum Destination {
     BattlefieldAttacking,
     Graveyard,
     Exile,
+    /// CR 406.3. Nobody may look at the card.
+    ExileFaceDown,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
