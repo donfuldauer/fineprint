@@ -2588,6 +2588,7 @@ impl World {
                 } else {
                     (combat::begin_damage(self), DamageStep::Only)
                 };
+                self.unmask(choices, combat::assigning(self, &start, phase))?;
                 let mut txn = Transactions::new(self.clone());
                 txn.state_mut().prepare_assignment(choices, &start, phase)?;
                 combat::combat_damage_step(&mut txn, choices, &start, phase)?;

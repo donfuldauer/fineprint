@@ -788,6 +788,12 @@ impl World {
             let log = w.events.log().len();
             w.play.hooks.flow.begin_resolution(log);
             w.play.hooks.resolving_x = None;
+            if let Some(top) = w.play.stack.last().map(|e| e.id) {
+                let waiting: std::collections::BTreeSet<_> =
+                    w.play.stack.iter().map(|e| e.id).collect();
+                (w.play.control).begin_resolution(top, |id| waiting.contains(&id));
+                choices.resolution_control = w.play.control.resolution();
+            }
             let result = fault_in(w.resolve_entry(choices)).unwrap_or_else(|fault| {
                 // No smaller unit could be left out, so the whole resolution is. The object is
                 // not countered (CR 608.2n, 608.3e by analogy).
@@ -799,6 +805,11 @@ impl World {
             });
             w.play.hooks.flow.end_resolution();
             w.play.hooks.resolving_x = None;
+            // A question leaves the control as it is for the player who answers it.
+            if result.is_ok() {
+                w.play.control.end_resolution();
+                choices.resolution_control = None;
+            }
             result
         });
         if result.is_err() {
@@ -975,6 +986,7 @@ impl World {
         if events.is_empty() {
             return Ok(());
         }
+        self.unmask_unprompted(&events)?;
         let before = self.clone();
         let batch = EventBatch::from_events(events);
         self.with_context(|ctx| ctx.execute_batch(&batch).map(|_| ()))
@@ -995,6 +1007,7 @@ impl World {
         {
             return Ok(());
         }
+        self.unmask_unprompted(std::slice::from_ref(&event))?;
         let before = self.clone();
         self.with_context(|ctx| ctx.execute(EventInstance::new(event)).map(|_| ()))
             .map_err(|e| failure(format!("event: {e}")))?;
@@ -2514,6 +2527,13 @@ pub(super) fn procedure(tap: Tap) -> Procedure {
                 .and_then(read_tap)
                 .unwrap_or_else(|| w.clone());
             // REQ-NFR-006. A departure at the decision itself is in the world already.
+            // The world is the one before the resolution that asks.
+            if let Some((controlled, controller)) = choices.resolution_control {
+                pending
+                    .play
+                    .control
+                    .control_resolution(controlled, controller);
+            }
             let last = w.play.last_decision;
             let from = last.unwrap_or(0);
             pending.play.open = play::OpenAction {
@@ -2699,6 +2719,8 @@ mod feat_89_tests;
 mod feat_8_tests;
 #[cfg(test)]
 mod feat_90_tests;
+#[cfg(test)]
+mod feat_91_tests;
 #[cfg(test)]
 mod feat_9_tests;
 #[cfg(test)]

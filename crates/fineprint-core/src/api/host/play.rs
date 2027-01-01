@@ -2431,7 +2431,23 @@ impl World {
         Ok(units)
     }
 
+    /// The mana abilities that `p` can activate. While an effect lets `p` use only lands, those of
+    /// other objects aren't there (CR 101.2).
     pub(super) fn mana_abilities(&self, p: PlayerId) -> Vec<(ObjectId, String)> {
+        let mut all = self.every_mana_ability(p);
+        if self.play.control.only_land_mana(p) {
+            all.retain(|(id, _)| {
+                crate::interp::InterpEnv::object(self, *id).is_some_and(|o| {
+                    o.zone == Zone::Battlefield
+                        && o.controller == Some(p)
+                        && o.characteristics.card_types.contains("Land")
+                })
+            });
+        }
+        all
+    }
+
+    fn every_mana_ability(&self, p: PlayerId) -> Vec<(ObjectId, String)> {
         let mut out = Vec::new();
         let ids = self.permanents.ids();
         let layers = self.game.effects();
