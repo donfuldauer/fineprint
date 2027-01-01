@@ -718,6 +718,7 @@ pub(crate) fn matches(
             let env = StaticEnv {
                 board,
                 values: None,
+                whole_library: false,
             };
             eval_predicate_object(&env, &eval, p, &subject) == Ok(true)
         }
@@ -901,6 +902,9 @@ pub(crate) fn poison_total(game: &GameState, opponents: impl Iterator<Item = Pla
 struct StaticEnv<'a> {
     board: &'a Board<'a>,
     values: Option<&'a CountValues>,
+    /// A size counts all cards of a library, and only the number shows. Everything else sees just
+    /// the card on top that everyone sees.
+    whole_library: bool,
 }
 
 impl StaticEnv<'_> {
@@ -943,6 +947,12 @@ impl InterpEnv for StaticEnv<'_> {
     }
     fn objects_in(&self, zone: Zone) -> Vec<ObjectId> {
         // CR 401.5. Of a library only the card that everyone sees.
+        if zone == Zone::Library && self.whole_library {
+            let players = self.board.game.turn_order().iter();
+            return players
+                .flat_map(|&p| self.board.zones.contents(ZoneId::Library(p)))
+                .collect();
+        }
         if zone == Zone::Library {
             let Some(facts) = self.board.starting else {
                 return vec![];
@@ -968,6 +978,10 @@ impl InterpEnv for StaticEnv<'_> {
     }
     fn object(&self, id: ObjectId) -> Option<ObjectView> {
         let record = self.board.zones.object(id)?;
+        let top = || {
+            let facts = self.board.starting;
+            facts.is_some_and(|facts| facts.revealed_top(record.owner) == Some(id))
+        };
         let zone = match record.zone.kind() {
             ZoneKind::Graveyard => Zone::Graveyard,
             ZoneKind::Exile if record.face_down => {
@@ -1000,14 +1014,7 @@ impl InterpEnv for StaticEnv<'_> {
                 return Some(result);
             }
             ZoneKind::Exile => Zone::Exile,
-            ZoneKind::Library
-                if self
-                    .board
-                    .starting
-                    .is_some_and(|facts| facts.revealed_top(record.owner) == Some(id)) =>
-            {
-                Zone::Library
-            }
+            ZoneKind::Library if self.whole_library || top() => Zone::Library,
             ZoneKind::Battlefield if !self.board.permanents.get(id)?.status().phased_out => {
                 Zone::Battlefield
             }
@@ -1033,7 +1040,7 @@ impl InterpEnv for StaticEnv<'_> {
         result.toughness = number(&result.characteristics.toughness);
         result.counters = self.board.world.counters(id);
         populate(self.board, &mut result);
-        if zone == Zone::Library {
+        if zone == Zone::Library && top() {
             result.designations.insert(REVEALED_TOP.into());
         }
         if let Some((owner, partner)) = reciprocal(self.board, id)
@@ -1811,6 +1818,7 @@ pub(crate) fn off_board_value(
         &StaticEnv {
             board: &board,
             values: Some(view.states),
+            whole_library: false,
         },
         &ctx,
         &expr,
@@ -1853,8 +1861,12 @@ fn pt(
     v: Option<&PtValue>,
 ) -> Result<i64, String> {
     let expr = pt_expression(v, text)?;
-    eval_value(&StaticEnv { board, values }, ctx, &expr)
-        .map_err(|e| unsupported(format!("STATIC P/T: {e}")))
+    let env = StaticEnv {
+        board,
+        values,
+        whole_library: true,
+    };
+    eval_value(&env, ctx, &expr).map_err(|e| unsupported(format!("STATIC P/T: {e}")))
 }
 
 fn words(m: &Modification, key: &str) -> Result<Option<BTreeSet<String>>, String> {
@@ -2153,6 +2165,7 @@ impl Known for Live<'_> {
         let env = StaticEnv {
             board: self.board,
             values: Some(values),
+            whole_library: false,
         };
         let filter = selector(filter, Zone::Graveyard, self.text)?;
         let ids = crate::interp::select_objects(&env, self.ctx, &filter)
@@ -2196,6 +2209,7 @@ impl Known for Live<'_> {
         let env = StaticEnv {
             board: self.board,
             values: Some(values),
+            whole_library: false,
         };
         let wrong = |e| unsupported(format!("STATIC activations: {e}"));
         let mut out = Vec::new();
@@ -2284,6 +2298,7 @@ impl Known for Live<'_> {
                 let env = StaticEnv {
                     board: self.board,
                     values: Some(values),
+                    whole_library: false,
                 };
                 let filter = resolve_selector_words(filter, self.text)
                     .map_err(|e| unsupported(format!("STATIC keywords: {e}")))?;
@@ -2309,6 +2324,7 @@ impl Known for Live<'_> {
         let env = StaticEnv {
             board: self.board,
             values: self.values,
+            whole_library: false,
         };
         // CR 400.7. A card that is exiled later is a newer object.
         let ids = self.board.starting?.linked_exiles(self.ctx.source?, link);
@@ -2329,6 +2345,7 @@ impl Known for Live<'_> {
         let env = StaticEnv {
             board: self.board,
             values: self.values,
+            whole_library: false,
         };
         crate::interp::select_objects(&env, self.ctx, filter)
             .map(|resolved| resolved.items.into_iter().collect())
@@ -2341,6 +2358,7 @@ impl Known for Live<'_> {
         let env = StaticEnv {
             board: self.board,
             values: self.values,
+            whole_library: false,
         };
         self.board
             .permanents
@@ -2377,6 +2395,7 @@ impl Known for Live<'_> {
         let env = StaticEnv {
             board: self.board,
             values: self.values,
+            whole_library: false,
         };
         let named = crate::interp::resolve_players(&env, self.ctx, player).ok()?;
         named.items.first().copied()
@@ -5238,6 +5257,7 @@ fn install(
                     let env = StaticEnv {
                         board,
                         values: Some(values),
+                        whole_library: false,
                     };
                     let Some(subject) = env.object(source) else {
                         continue;
