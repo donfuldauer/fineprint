@@ -3,6 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 import type { BattlefieldId, CardStyle, CompanionId, QualityTier, SleeveId } from "../contracts";
+import { PORTRAITS } from "../portraits";
 import type { Loadout, Settings } from "../ui/contract";
 
 const KEY = "fineprint.lumen.v1";
@@ -35,7 +36,7 @@ export function restore(): Saved {
       name: (typeof l.name === "string" && l.name.trim().slice(0, 24)) || "Wayfarer",
       battlefield: pick([...BATTLEFIELDS, "auto"] as const, l.battlefield, "auto"),
       companion: l.companion === null ? null : pick(COMPANIONS, l.companion, "ember"),
-      avatar: typeof l.avatar === "string" && /^[a-z0-9_]{1,40}$/.test(l.avatar) ? l.avatar : "ixaru",
+      avatar: pick(PORTRAITS.map((p) => p.id), l.avatar, "ixaru"),
       sleeve: pick(SLEEVES, l.sleeve, "ember"),
       styles: Object.fromEntries(entries(l.styles).filter(([, x]) => STYLES.includes(x as CardStyle))) as Record<string, CardStyle>,
       foils: Object.fromEntries(entries(l.foils).filter(([, x]) => typeof x === "boolean")) as Record<string, boolean>,

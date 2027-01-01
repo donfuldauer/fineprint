@@ -46,7 +46,6 @@
 .choice.first b { font-size: clamp(1.7rem, 5.2vh, 2.9rem); }
 .lx .who { display: flex; align-items: center; gap: .8rem; width: max-content; max-width: 100%; }
 .lx-art.avatar { border-radius: 50%; aspect-ratio: 1; }
-.lx-art.avatar img { height: 175%; top: -17%; width: 125%; left: -12.500%; max-width: none; object-position: 50% 30%; }
 .who .avatar { width: 3rem; box-shadow: 0 0 0 1px var(--lx-gold), 0 0 0 4px #0008, 0 0 0 5px var(--lx-line); }
 .who .text { display: grid; } .who small { color: var(--lx-dim); }
 

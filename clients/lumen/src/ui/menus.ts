@@ -3,8 +3,9 @@
 // https://mozilla.org/MPL/2.0/.
 
 import type { BattlefieldId, CardFace, CardStyle, ManaColor, Rarity } from "../contracts";
+import { PORTRAITS } from "../portraits";
 import type { BestOf, DeckListing, Difficulty, ImportProgress, Loadout, MatchSetup, MenuHandlers, Menus, MenuScreen, MenuState, SeatSetup, Settings, UiDeps } from "./contract";
-import { artwork, attrs, button, colorName, divider, el, hue, iconButton, picture, plural, rich, segmented, sounds, tilt, toggle, type Child } from "./dom";
+import { attrs, button, colorName, divider, el, hue, iconButton, picture, playerFace, plural, rich, segmented, sounds, tilt, toggle, type Child } from "./dom";
 import { icon, type IconName } from "./icons";
 import { buildDeck, catalogOf, confirmAction, type Opening } from "./deckBuilder";
 import { deckFront, deckPage } from "./deckPage";
@@ -150,7 +151,7 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
       const all = [...list.querySelectorAll("button")], at = all.indexOf(document.activeElement as HTMLButtonElement);
       all[(at + by + all.length) % all.length].focus();
     });
-    const who = button("who", () => go("cosmetics"), artwork(deps.artUrl(state.loadout.avatar), "avatar"),
+    const who = button("who", () => go("cosmetics"), playerFace(deps.artUrl, state.loadout.avatar),
       el("span", "text", el("b", "", state.loadout.name || "Player"), el("small", "", state.collection)));
     who.setAttribute("aria-label", "Your profile: " + (state.loadout.name || "Player"));
     const mark = el("h1", "wordmark", el("span", "lx-sr", "Lumen"));
@@ -448,10 +449,6 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
     const name = attrs(el("input"), { maxlength: 24, autocomplete: "nickname", "aria-label": "Your name", placeholder: "Your name" });
     name.value = state.loadout.name;
     name.onchange = () => saveLoadout({ name: name.value.trim() });
-    const seen = new Set<string>();
-    const heroes = [...state.decks.filter((d) => d.hero).map((d) => ({ value: d.hero!, name: state.cards.find((c) => c.art === d.hero)?.name ?? d.name })),
-      ...state.cards.filter((c) => !c.types.includes("LAND") && (c.rarity === "mythic" || c.rarity === "rare") && c.types.includes("CREATURE")).map((c) => ({ value: c.art, name: c.name }))]
-      .filter((h) => !seen.has(h.value) && seen.add(h.value)).map((h) => ({ ...h, name: h.name.split(",")[0], node: artwork(deps.artUrl(h.value), "avatar") }));
     return {
       node: shell("cosmetics", "Atelier", el("label", "lx-input name", icon("person"), name), [
         group("fields", "Battlefield", [{ value: "auto" as BattlefieldId | "auto", name: "Match my deck", note: "The home of the deck you play", node: el("span", "auto", icon("spark")) },
@@ -461,7 +458,7 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
           () => state.loadout.companion, (v) => { saveLoadout({ companion: v }); on.preview({ companion: v, screen: "cosmetics" }); }),
         group("sleeves", "Sleeve", deps.sleeves.map((s) => ({ value: s.id, name: s.name, note: s.tagline, node: tilt(sleevePicture(s.id, 220), 14) })),
           () => state.loadout.sleeve, (v) => { saveLoadout({ sleeve: v }); on.preview({ sleeve: v, screen: "cosmetics" }); }),
-        group("avatars", "Portrait", heroes, () => state.loadout.avatar, (v) => saveLoadout({ avatar: v })),
+        group("avatars", "Portrait", PORTRAITS.map((p) => ({ value: p.id, name: p.name, node: playerFace(deps.artUrl, p.id) })), () => state.loadout.avatar, (v) => saveLoadout({ avatar: v })),
       ]),
     };
   }

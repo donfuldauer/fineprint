@@ -9,6 +9,7 @@
 // Add &real to use the finished card painter instead of the stand-in.
 import type { Answer, PendingChoice } from "@fineprint/wasm";
 import type { CardFace, Cards, ManaColor, Rarity } from "../contracts";
+import { faceArt } from "../portraits";
 import type { DecisionContext, Hud, HudState, MenuScreen, MenuState, SeatState, UiDeps } from "../ui/contract";
 import { createDecision, createHud, createMenus } from "../ui/index";
 import { icon, ICON_NAMES } from "../ui/icons";
@@ -179,7 +180,7 @@ const verdict = (legal: boolean) => ({ legal, failures: [], redacted: false, inv
 function context(deps: UiDeps, send: (a: Answer) => void, change: Partial<DecisionContext> = {}): DecisionContext {
   return {
     label: labelOf, face: (id) => face(OBJECTS[Number(id.replace("OBJ_", ""))]) ?? null, portrait: deps.portrait, manaGlyph: deps.manaGlyph, sound: deps.sound,
-    avatar: (id) => deps.artUrl(heroes[Number(id.slice(7))] ?? ""),
+    avatar: (id) => deps.artUrl(faceArt(heroes[Number(id.slice(7))] ?? "")),
     ability: (object) => (face(OBJECTS[Number(object.slice(4))])?.landColors?.length ? "Add {" + face(OBJECTS[Number(object.slice(4))]).landColors![0] + "}" : "Tap: add one mana"),
     trigger: () => null, effect: (name) => ({ name, text: "" }), cardNames: () => FACES.map((f) => f.name),
     legal: async () => verdict(true), canMulligan: true, casting: null, stack: 0, step: "PRECOMBAT_MAIN", mine: true, send, ...change,

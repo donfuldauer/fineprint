@@ -17,4 +17,5 @@ const art = readdirSync(web + "public/art").filter((f) => f.endsWith(".webp"));
 for (const f of readdirSync(out + "art")) if (!art.includes(f.replace(/\.import$/, ""))) rmSync(out + "art/" + f);
 for (const f of art) cpSync(web + "public/art/" + f, out + "art/" + f, { preserveTimestamps: true });
 cpSync(web + "public/data", out + "data", { recursive: true, preserveTimestamps: true });
+cpSync(web + "src/portraits.json", out + "data/portraits.json");
 console.log(`shared: ${art.length} pictures and the card database`);

@@ -32,8 +32,7 @@ func build() -> void:
 func sync() -> void: _profile()
 
 func _profile() -> void:
-	(%Avatar as ArtPicture).slug = state.loadout.avatar
-	(%Avatar as ArtPicture).portrait()
+	(%Avatar as ArtPicture).portrait(state.loadout.avatar)
 	(%Player as Label).text = state.loadout.name if state.loadout.name else "Player"
 	(%Collection as Label).text = state.collection
 

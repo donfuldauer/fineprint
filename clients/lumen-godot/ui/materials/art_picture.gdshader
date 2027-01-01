@@ -30,12 +30,21 @@ varying vec4 tint;
 
 void vertex() { tint = COLOR; VERTEX = lean_point(VERTEX - size * 0.5, lean) + size * 0.5; }
 
+/// The picture without the grain that a small copy of a large one has: the average over the whole screen pixel.
+vec3 painting(sampler2D from, vec2 uv, vec2 pixel) {
+	vec2 wide = pixel * region.zw, texels = wide * vec2(textureSize(from, 0));
+	int n = int(clamp(ceil(max(texels.x, texels.y) * 0.5), 1.0, 4.0));
+	vec3 sum = vec3(0.0);
+	for (int i = 0; i < n * n; i++) sum += textureLod(from, region.xy + uv * region.zw + ((vec2(ivec2(i % n, i / n)) + 0.5) / float(n) - 0.5) * wide, 0.0).rgb;
+	return sum / float(n * n);
+}
+
 void fragment() {
 	vec2 p = UV * size, q = abs(p - size * 0.5) - size * 0.5 + radius;
 	float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius, px = fwidth(p.y);
 	vec3 ground = mix(mix(vec3(0.106, 0.09, 0.133), hue.rgb, 0.55), vec3(0.055, 0.043, 0.075), UV.y);
 	ground = mix(mix(hue.rgb, vec3(1.0), 0.3), ground, clamp(length((UV - vec2(0.5, 0.34)) / vec2(0.9, 0.6)) / 0.7, 0.0, 1.0));
-	vec3 c = mix(ground, texture(TEXTURE, region.xy + UV * region.zw).rgb, has_art);
+	vec3 c = mix(ground, painting(TEXTURE, UV, fwidth(UV)), has_art);
 	c = mix(vec3(dot(c, vec3(0.213, 0.715, 0.072))), c, grade.x) * grade.y;
 	if (shade == 1.0) {
 		float a = UV.y < 0.58 ? mix(0.0, 0.55, clamp((UV.y - 0.34) / 0.24, 0.0, 1.0)) : mix(0.55, 0.95, (UV.y - 0.58) / 0.42);
