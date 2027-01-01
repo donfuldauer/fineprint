@@ -513,6 +513,7 @@ pub(super) fn child_world(parent: &World, seed: u64) -> Result<World, ApiError> 
             });
         }
         decks.push(DeckSubmission {
+            leader_colors: Default::default(),
             main,
             sticker_sheets: Vec::new(),
             command_zone: vec![],
@@ -619,6 +620,9 @@ impl Session {
                         .map_err(internal)?;
                 }
             }
+            // `validate_deck` has refused a submission without sound colors.
+            let colors =
+                crate::format::chosen_colors(deck, &|id| origin.cards.get(id)).unwrap_or_default();
             for entry in &deck.main {
                 let def = origin
                     .cards
@@ -628,7 +632,9 @@ impl Session {
                     let card = game.issue_card_id().map_err(internal)?;
                     defs.insert(card, def.clone());
                     let request = if copy == 0 && deck.command_zone.contains(&entry.card_def_id) {
-                        command.select(owner, card, deck, &entry.card_def_id, &origin.format);
+                        let color = colors.get(&entry.card_def_id).copied();
+                        let id = &entry.card_def_id;
+                        command.select(owner, card, deck, id, &origin.format, color);
                         MoveRequest::new(ZoneKind::Command)
                     } else {
                         MoveRequest {

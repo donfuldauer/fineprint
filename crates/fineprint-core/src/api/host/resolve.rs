@@ -489,6 +489,18 @@ impl World {
     }
     /// The script of `req`. Of several awaken abilities only `awaken` applies (CR 118.9a).
     pub(super) fn script_with(&self, req: &CastRequest, awaken: Option<&str>) -> Script {
+        let mut script = self.written_script(req, awaken);
+        if matches!(req.kind, CastKind::Spell { .. }) {
+            for change in self.play.color_words.values() {
+                change.reword(&mut script.slots);
+                change.reword(&mut script.modes);
+                change.reword(&mut script.effect);
+            }
+        }
+        script
+    }
+
+    fn written_script(&self, req: &CastRequest, awaken: Option<&str>) -> Script {
         if face_down_cast(req).is_some() {
             return Script::default();
         }

@@ -32,6 +32,29 @@ pub(super) struct StormSnapshot {
 
 crate::rename::rename_ids!(StormSnapshot { entry, target_controllers, proposal, card, memory, announced, sneak } keep { slots, public, back, mode, awaken });
 
+impl StormSnapshot {
+    pub(super) fn encode(&self, out: &mut Vec<u8>) {
+        use fineprint_base::encode::CanonicalEncode;
+        self.card.encode_canonical(out);
+        self.entry.controller.encode_canonical(out);
+        self.back.encode_canonical(out);
+        self.mode.encode_canonical(out);
+        self.awaken.encode_canonical(out);
+        self.proposal.modes.encode_canonical(out);
+        self.proposal.costs.x.encode_canonical(out);
+        self.proposal.costs.alternative.encode_canonical(out);
+        self.proposal.costs.additional.encode_canonical(out);
+        fineprint_base::encode::put_len(out, self.proposal.targets.len());
+        for targets in &self.proposal.targets {
+            targets.encode_canonical(out);
+        }
+        for (target, amount) in self.proposal.division.iter().flatten() {
+            target.encode_canonical(out);
+            amount.encode_canonical(out);
+        }
+    }
+}
+
 /// Whether `v`, an encoded effect, has an instruction that copies the source of the ability, if
 /// that is meant (`own`), or an object bound to one of `vars`.
 fn has_copy_of(v: &serde_json::Value, own: bool, vars: &[&str]) -> bool {
@@ -113,6 +136,11 @@ impl World {
         if !self.has_copy_trigger(id) && !self.copied_later(id) {
             return None;
         }
+        self.spell_snapshot(id)
+    }
+
+    /// Everything that a copy of the spell `id` on the stack would need.
+    pub(super) fn spell_snapshot(&self, id: ObjectId) -> Option<StormSnapshot> {
         let record = self.zones.object(id)?;
         let public = self.public_spell_definition(id).ok()?;
         let whole = public.is_none();
@@ -493,6 +521,84 @@ fn changed_face(
 }
 
 impl World {
+    /// CR 400.7. Keeps `spell`, whose card is the object `id` in exile now, until it comes back.
+    pub(super) fn delay_spell(&mut self, id: ObjectId, spell: StormSnapshot) {
+        let mut all = std::mem::take(&mut self.play.delayed_spells);
+        all.retain(|id, _| (self.zones.object(*id)).is_some_and(|o| o.zone == ZoneId::Exile));
+        all.insert(id, spell);
+        self.play.delayed_spells = all;
+    }
+
+    /// CR 707.10. The exiled card `id` goes back onto the stack as the spell that it was, with the
+    /// modes, targets and values chosen for it then. It is not cast.
+    pub(super) fn put_back_spell(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        id: ObjectId,
+    ) -> Result<(), Interrupt> {
+        if (self.zones.object(id)).is_none_or(|o| o.zone != ZoneId::Exile) {
+            return Ok(());
+        }
+        let Some(spell) = self.play.delayed_spells.remove(&id) else {
+            return Ok(());
+        };
+        let p = spell.entry.controller;
+        // A face-down spell isn't its card, and its values can't be put on the card.
+        if spell.public.is_some() || !self.game.turn_order().contains(&p) {
+            return Ok(());
+        }
+        crate::effects::EffectHost::emit(
+            self,
+            choices,
+            EventBatch::from_events(vec![GameEvent::ZoneChange {
+                object: id,
+                request: MoveRequest {
+                    controller: Some(p),
+                    ..MoveRequest::new(ZoneKind::Stack)
+                },
+                cause: ZoneChangeCause::Other,
+            }]),
+        )?;
+        let new = (self.zones.object_of_card(spell.card))
+            .filter(|new| (self.zones.object(*new)).is_some_and(|o| o.zone == ZoneId::Stack));
+        let Some(new) = new else {
+            return Ok(());
+        };
+        if spell.back {
+            self.play.back_faces.insert(new);
+        }
+        if let Some(mode) = &spell.mode {
+            self.cost_layer(new, p, mode)?;
+        }
+        if let Some(memory) = spell.memory {
+            let kept = self.memories.get_mut_or_default(new);
+            *kept = memory;
+            kept.set_copied();
+        }
+        if let Some(awaken) = spell.awaken {
+            self.play.awaken.insert(new, awaken);
+        }
+        if let Some(sneak) = spell.sneak {
+            self.play.sneak.insert(new, sneak);
+        }
+        if let Some(announced) = spell.announced {
+            self.play.announced.insert(new, announced);
+        }
+        let mut entry = spell.entry;
+        entry.id = new;
+        entry.source = Some(new);
+        entry.targets.clear();
+        self.play.stack.push(entry);
+        self.play.slots.insert(new, spell.slots);
+        if !spell.target_controllers.is_empty() {
+            (self.play.target_controllers).insert(new, spell.target_controllers);
+        }
+        let targets = spell.proposal.targets.clone();
+        self.play.proposals.insert(new, spell.proposal);
+        self.retarget(new, &targets);
+        self.refresh_statics(&[new])
+    }
+
     fn create_stack_copy(
         &mut self,
         original: ObjectId,
@@ -1886,8 +1992,16 @@ impl World {
         };
         let mut found: Vec<(ZoneKind, CardDefinitionDSL)> = (originals.iter())
             .filter_map(|&id| {
-                let o = self.zones.object(id)?;
-                Some((o.zone.kind(), self.defs.get(&o.card)?.clone()))
+                // A copy of the card of a permanent, there or gone, is made in exile.
+                let (zone, card) = match self.zones.object(id) {
+                    Some(o) => (o.zone.kind(), o.card),
+                    None => (ZoneKind::Battlefield, self.lki.get(id)?.card()),
+                };
+                let zone = match zone {
+                    ZoneKind::Battlefield => ZoneKind::Exile,
+                    zone => zone,
+                };
+                Some((zone, self.defs.get(&card)?.clone()))
             })
             .collect();
         if let Some(named) = named {

@@ -238,6 +238,12 @@ impl crate::layers::statics::StaticFacts for World {
     fn command_casts(&self, player: PlayerId) -> i64 {
         self.leader_cast_count(player)
     }
+    fn card_names(
+        &self,
+        filter: &fineprint_dsl::expr::PredicateAST,
+    ) -> std::collections::BTreeSet<String> {
+        self.registered_face_names(Some(filter))
+    }
     fn leader_identity(&self, player: PlayerId) -> u8 {
         World::leader_identity(self, player)
     }
@@ -658,7 +664,7 @@ impl ObjectWorld for Board<'_> {
             LayoutQuery::new(kind).with_status(status),
             self.back_faces.contains(&id),
         );
-        let characteristics = if self.events.markers().is_prepare_spell(card) {
+        let mut characteristics = if self.events.markers().is_prepare_spell(card) {
             crate::layouts::prepare_spell_characteristics(def, self.vocab?).ok()?
         } else if def.layout == fineprint_dsl::card::LayoutBehavior::Venue {
             // CR 718.1. A single printed face, including the face-up junkyard.
@@ -686,6 +692,14 @@ impl ObjectWorld for Board<'_> {
                 .ok()
                 .or_else(|| crate::support::smoke::characteristics(def, kind).ok())?
         };
+        // A leader has the color chosen before the game (CR 903.4). A copy of its card has none.
+        if self.copied != Some(id)
+            && permanent.is_none_or(|p| p.components.is_empty())
+            && let Some(color) = self.starting.play.command.colors.get(&card)
+            && let Some(color) = fineprint_dsl::card::ColorBitmask::new(*color)
+        {
+            characteristics.colors = color;
+        }
         let controller = match permanent {
             Some(p) => Some(
                 self.base_controllers
@@ -2675,6 +2689,8 @@ mod feat_83_tests;
 mod feat_84_tests;
 #[cfg(test)]
 mod feat_85_tests;
+#[cfg(test)]
+mod feat_86_tests;
 #[cfg(test)]
 mod feat_8_tests;
 #[cfg(test)]

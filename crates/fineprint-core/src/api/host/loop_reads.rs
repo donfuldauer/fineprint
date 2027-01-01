@@ -568,6 +568,7 @@ impl Reads<'_> {
             | LayerModification::PtByObject { .. }
             | LayerModification::GrantScavengeAtManaCost
             | LayerModification::SetName(_)
+            | LayerModification::AddNames(_)
             | LayerModification::InsertNameSticker { .. }
             | LayerModification::SetSourceController
             | LayerModification::SwitchPt => false,

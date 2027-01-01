@@ -76,6 +76,7 @@ macro_rules! no_ids {
 
 no_ids!(
     bool,
+    u8,
     u32,
     u64,
     i64,

@@ -181,6 +181,28 @@ fn a_reading_covers_the_lines_after_it() {
     }
 }
 
+/// REQ-ING-007. CR 207.2. A reading without abilities stands for reminder text that is broken over
+/// two lines, and for nothing else.
+#[test]
+fn a_reading_leaves_out_broken_reminder_text() {
+    let (one, two) = ("(This is a hint and goes", "on here. It has no rules.)");
+    let text = format!("{one}\n{two}\n{FIRST}");
+    let mut hint = line(0, &format!("{one}\n{two}"), ("abilities", json!([])));
+    let first = line(0, one, ("abilities", json!([])));
+    let status = |text: &str, line: &Value| {
+        let d = built(text, std::slice::from_ref(line)).definitions[ID].clone();
+        (d.support_status, d.faces[0].abilities.len())
+    };
+    assert_eq!(status(&text, &first).0, SupportStatus::Partial);
+    hint["covers"] = json!(1);
+    assert_eq!(status(&text, &hint), (SupportStatus::AutoParsed, 1));
+    let rules = line(0, ODD, ("abilities", json!([])));
+    assert_eq!(
+        status(&format!("{ODD}\n{FIRST}"), &rules).0,
+        SupportStatus::Partial
+    );
+}
+
 /// REQ-ING-007. A reading goes before the grammar only when it says so.
 #[test]
 fn a_reading_can_replace_a_line_that_the_grammar_reads() {

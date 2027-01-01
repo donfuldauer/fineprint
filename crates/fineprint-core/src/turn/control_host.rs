@@ -241,6 +241,9 @@ impl RestartHost for World {
             .into_iter()
             .filter_map(|(old, id)| Some((*cards.get(&old)?, id)))
             .collect();
+        command.colors = (command.colors.iter())
+            .filter_map(|(old, &color)| Some((*cards.get(old)?, color)))
+            .collect();
         command.casts.clear();
         command.announcing.clear();
         command.on_stack.clear();

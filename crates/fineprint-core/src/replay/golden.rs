@@ -93,6 +93,7 @@ fn scripted_deck(defs: &[CardDefinitionDSL]) -> Result<(DeckSubmission, u32), Re
         ReplayError::CardDefinition("no main-deck eligible card definitions".to_owned())
     })?;
     let deck = DeckSubmission {
+        leader_colors: Default::default(),
         sticker_sheets: Vec::new(),
         command_zone: Vec::new(),
         main: counts

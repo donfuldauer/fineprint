@@ -2259,6 +2259,7 @@ impl World {
     /// that moved no object, such as the start or end of a control or type effect.
     pub(super) fn refresh_counts(&mut self) -> Result<(), Interrupt> {
         self.sync_sticker_timestamps()?;
+        self.sync_color_words()?;
         let (game, skipped) =
             crate::layers::statics::recount(&Board::of(self).static_inputs()).map_err(failure)?;
         if let Some(game) = game {
@@ -2280,6 +2281,7 @@ impl World {
         if self.permanents.ids().into_iter().any(unstamped) {
             return Ok(());
         }
+        self.sync_color_words()?;
         let (game, skipped) =
             crate::layers::statics::refresh(&Board::of(self).static_inputs(), changed)
                 .map_err(failure)?;
@@ -2294,6 +2296,7 @@ impl World {
     /// out is left out alone and reported.
     pub(in crate::api) fn rebuild_statics(&mut self) -> Result<(), Interrupt> {
         self.sync_sticker_timestamps()?;
+        self.sync_color_words()?;
         let (game, skipped) =
             crate::layers::statics::rebuild(&Board::of(self).static_inputs(), false)
                 .map_err(failure)?;

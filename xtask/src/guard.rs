@@ -712,12 +712,11 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("layers/post/rules.rs", "procedure") => true,
         ("api/host/extra_turns.rs", "skips_step" | "skips_by_choice") => kind == "Skip",
         // Deck construction (CR 100.2a), which no match reads.
-        ("format/validate.rs", "stated_copy_limit" | "stated_identity_exceptions") => {
-            kind == "ZoneRule"
-        }
+        ("format/validate.rs", "stated_copy_limit" | "deck_rule") => kind == "ZoneRule",
         ("api/host/rules.rs", "night_banned" | "counters_locked" | "note_locked_counters") => {
             kind == "Prohibition"
         }
+        ("api/host/rules.rs", "color_word_rule") => kind == "ZoneRule",
         ("api/host/rules.rs", "exile_found_cards" | "note_exiled" | "more_copies") => {
             kind == "ZoneRule"
         }

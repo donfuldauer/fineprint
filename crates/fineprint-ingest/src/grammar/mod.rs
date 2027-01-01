@@ -124,9 +124,9 @@ impl ParsedCard {
                 !face.truncated
                     && face.sections.is_empty()
                     && face.abilities.len() == lines.len()
-                    && lines.iter().all(|a| {
+                    && face.abilities.iter().zip(lines).all(|(line, a)| {
                         a.residue.is_empty()
-                            && !a.ast.is_empty()
+                            && (!a.ast.is_empty() || a.reads_reminder(line))
                             && a.supports_native()
                             && a.attached_mode_costs()
                     })
@@ -211,6 +211,14 @@ fn distinct_targets(lines: &mut [ParsedAbility]) {
 }
 
 impl ParsedAbility {
+    /// Whether a person has read `line`, reminder text over several lines, as one without rules.
+    pub(crate) fn reads_reminder(&self, line: &TokenizedAbility) -> bool {
+        self.ast.is_empty()
+            && self.residue.is_empty()
+            && self.confidence == 100
+            && readings::only_reminder(&line.original)
+    }
+
     pub(crate) fn attached_mode_costs(&self) -> bool {
         self.mode_costs.iter().all(|(id, cost)| {
             self.ast.iter().any(|a| {
@@ -289,6 +297,9 @@ impl ParsedAbility {
                     | "native.choice.offer"
                     | "native.combat.exchange_blocks"
                     | "native.control.spell"
+                    | "native.spell.counter_if_destroys"
+                    | "native.spell.delay"
+                    | "native.spell.put_back"
                     | "native.zone.exile_noted"
                     | "native.zone.return_noted"
                     | "native.zone.split_piles"

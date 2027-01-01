@@ -49,6 +49,7 @@ fn config() -> MatchConfig {
     format.deck.max_copies = 12;
     format.banlist_ref = None;
     let deck = DeckSubmission {
+        leader_colors: Default::default(),
         sticker_sheets: Vec::new(),
         command_zone: vec![],
         main: vec![DeckEntry {
