@@ -3997,6 +3997,14 @@ impl World {
         top.map_or(req.object, |entry| entry.id)
     }
 
+    /// The sacrifices announced for the spell `from` belong to it as `to` too.
+    fn move_announced(&mut self, from: ObjectId, to: ObjectId) {
+        let announced = &mut self.play.announced_sacrifices;
+        if let Some(picks) = announced.remove(&from) {
+            announced.insert(to, picks);
+        }
+    }
+
     /// A scratch board on which the costs of `req` are looked at.
     fn previewing(&self, req: &CastRequest) -> World {
         let mut scratch = self.clone();
@@ -4056,12 +4064,7 @@ impl World {
         {
             scratch.play.sneak.insert(request.object, None);
         }
-        if let Some(picks) = scratch.play.announced_sacrifices.remove(&req.object) {
-            scratch
-                .play
-                .announced_sacrifices
-                .insert(request.object, picks);
-        }
+        scratch.move_announced(req.object, request.object);
         if let Some(id) = proposal.costs.harmonize {
             scratch.permanents.set_tapped(id, true).ok()?;
         }
@@ -4321,7 +4324,8 @@ impl World {
                 }
             };
             let id = self.paid_object(req);
-            let base = self.previewing(req);
+            let mut base = self.previewing(req);
+            base.move_announced(req.object, id);
             match casting::outlook(&base, player, id, id, &items, making, &mut budget) {
                 Outlook::Open => {}
                 Outlook::Doubtful => doubtful = true,
