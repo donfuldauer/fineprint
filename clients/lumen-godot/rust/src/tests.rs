@@ -398,6 +398,103 @@ fn host_card() -> String {
         .to_owned()
 }
 
+/// Turns the cheapest instant of the first deck into a synthetic one with an {X} in its cost.
+fn teach_x(host: &mut MatchHost) -> Value {
+    let id = host_card();
+    let mut card = host.call("getCardDefinition", json!([id])).unwrap();
+    let cost = card["faces"][0]["manaCost"].as_str().unwrap();
+    card["faces"][0]["manaCost"] = json!(format!("{{X}}{cost}"));
+    card["faces"][0]["abilities"] = json!([{
+        "kind": "SPELL", "abilityId": "a0", "textSpan": [0, 0],
+        "targets": [{
+            "slot": 0, "min": 1, "max": 1,
+            "selector": { "zones": ["BATTLEFIELD"], "pred": "IS_CREATURE" },
+        }],
+        "effect": [{
+            "op": "DEAL_DAMAGE", "source": { "ref": "SELF" }, "amount": "X",
+            "recipients": { "ref": "TARGET", "slot": 0 },
+        }],
+    }]);
+    card["cardDefId"] = json!("test.x");
+    let card: CardDefinitionDSL = serde_json::from_value(card).unwrap();
+    let card = card.seal().unwrap();
+    host.call("registerCardDefinitions", json!([[card]]))
+        .unwrap()
+}
+
+/// REQ-CAST-001, CR 107.3a: a computer player announces an X that kills its target and that its
+/// lands can pay, and taps no more lands than that.
+#[test]
+fn computer_players_announce_a_useful_x() {
+    let mut host = host();
+    let report = teach_x(&mut host);
+    assert!(list(&report["rejected"]).is_empty(), "{report}");
+    let id = host_card();
+    let tapped = |state: &Value| {
+        list(&state["zones"]["battlefield"])
+            .iter()
+            .filter(|c| c["status"]["tapped"] == true)
+            .count()
+    };
+    // One decision at a time.
+    host.budget = Duration::ZERO;
+    let mut casts = 0;
+    for seed in 12..18 {
+        let mut request = duel([false, false]);
+        request.seed = seed;
+        for entry in request.decks[0]["main"].as_array_mut().unwrap() {
+            if entry["cardDefId"] == id.as_str() {
+                entry["cardDefId"] = json!("test.x");
+            }
+        }
+        let mut now = host.create(request).unwrap();
+        let mut before = 0;
+        let mut source = Value::Null;
+        let mut total = None;
+        while now.mode != Mode::Over && casts == 0 {
+            let q = host.pending.clone();
+            let state = host
+                .call("getOmniscientState", json!([host.session]))
+                .unwrap();
+            let spell = list(&state["zones"]["stack"])
+                .iter()
+                .find(|c| c["cardDefId"] == "test.x");
+            match q["choiceType"].as_str() {
+                Some("CHOOSE_COSTS_AND_X") if q["payload"]["xRange"].is_array() => {
+                    before = tapped(&state);
+                    source = q["reason"]["source"].clone();
+                }
+                Some("PAY_MANA_AND_COSTS") if q["reason"]["source"] == source => {
+                    let cost = crate::host::mana(q["payload"]["lockedTotal"].as_str().unwrap());
+                    let cost = cost.unwrap();
+                    let cost = cost.as_object().unwrap().values();
+                    total = Some(cost.filter_map(Value::as_u64).sum::<u64>());
+                }
+                Some("PRIORITY_ACTION") => {
+                    if let (Some(spell), Some(total)) = (spell, total.take()) {
+                        let x = total - 1;
+                        assert_eq!(tapped(&state) - before, usize::try_from(total).unwrap());
+                        let target = &spell["announcement"]["targets"][0]["target"]["id"];
+                        let hit = list(&state["zones"]["battlefield"])
+                            .iter()
+                            .find(|c| c["objectId"] == *target)
+                            .unwrap_or_else(|| panic!("{}", spell["announcement"]));
+                        let face = &hit["evaluatedCharacteristics"];
+                        assert!(face["toughness"].as_u64().unwrap() <= x, "X is {x}: {face}");
+                        casts += 1;
+                    }
+                }
+                _ => {}
+            }
+            now = host.next().unwrap();
+        }
+        if casts > 0 {
+            return;
+        }
+    }
+    panic!("No spell with an X was cast.");
+}
+
 /// REQ-CORE-004: a search shows its candidates to the person who searches, and nothing else.
 #[test]
 fn a_search_shows_real_cards_to_the_searcher_alone() {
