@@ -8064,6 +8064,8 @@ impl World {
                     .modification
                     .params
                     .contains_key(super::cost_laws::ONE_SPELL)
+                // Only about one spell, for which `spell_purpose` reads its keyword.
+                || rule.modification.params.contains_key("objects")
                 || !self.spends_for(rule, source)
                 || !super::cost_laws::spends_on(rule, ability)
             {
@@ -8339,11 +8341,13 @@ impl World {
                     .iter()
                     .map(|t| format!("spell:{}", t.to_ascii_lowercase())),
             );
+            let mut any_color = keyword(face, crate::keywords::PRISMATIC);
             let colors = if let Some(view) = self
                 .face(id)
                 .filter(|f| *f == face)
                 .and_then(|_| self.object(id))
             {
+                any_color = view.keywords.contains(crate::keywords::PRISMATIC);
                 purpose.tags.extend(
                     view.characteristics
                         .subtypes
@@ -8371,6 +8375,9 @@ impl World {
                 };
                 crate::objects::base_colors(face.mana_cost.as_ref(), face.color_indicator, cda)
             };
+            if any_color {
+                Self::tag_spending(&mut purpose, Some(fineprint_dsl::effect::SpendAs::AnyColor));
+            }
             use fineprint_dsl::card::ColorBitmask as Colors;
             for (color, word) in [
                 (Colors::WHITE, "white"),

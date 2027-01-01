@@ -327,9 +327,7 @@ fn req_dsl_013_player_protected_from_a_player() {
     live(&mut w);
     let rules = w.live_rules().unwrap();
     let entries = rules.entries(RuleKind::TargetingRule);
-    let [one] = entries else {
-        panic!("one rule")
-    };
+    let [one] = entries else { panic!("one rule") };
     assert_eq!(one.modification.params["source_player"], json!(P2.get()));
     assert_eq!(one.modification.params["target_player"], json!(P1.get()));
     let start = life(&w, P1);

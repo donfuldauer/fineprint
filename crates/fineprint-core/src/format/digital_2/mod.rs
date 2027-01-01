@@ -52,6 +52,10 @@ pub(crate) enum Action {
         /// The link that names the cards which are exiled (CR 607.2a).
         #[serde(rename = "linkId")]
         link_id: Option<String>,
+        /// As many cards at random from `objects`, chosen anew for each player who conjures and read
+        /// as if that player controlled the effect.
+        #[serde(rename = "randomPerPlayer")]
+        random_per_player: Option<fineprint_dsl::expr::ValueExpressionAST>,
     },
     /// Duplicates of one card that the player owns outside the game and chooses.
     DuplicateOutside {

@@ -37,6 +37,10 @@ fn req_dsl_014_req_doc_001_every_macro_rule_is_indexed() {
     let index = citations();
     let mut missing = Vec::new();
     for m in KeywordRegistry::with_all().iter() {
+        // A keyword of docs/EXT-DIGITAL.md: the CR doesn't have it.
+        if m.cr_ref == fineprint_dsl::vocab::EXTENSION_REF {
+            continue;
+        }
         for r in std::iter::once(&m.cr_ref).chain(m.cr_rules.iter()) {
             if !index.contains_key(*r) {
                 missing.push(format!("{}: {r}", m.id));
