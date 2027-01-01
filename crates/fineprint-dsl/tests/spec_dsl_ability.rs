@@ -116,6 +116,7 @@ const EVENT_KINDS: [&str; 93] = [
     "AIRBEND",
     "ENTERED_ATTACKING",
     "INVESTIGATED",
+    "TARGETS_CHOSEN",
     "EMPOWERED_ALLY",
     "LEARNED",
     "CHANCE_DECIDED",

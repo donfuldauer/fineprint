@@ -370,18 +370,32 @@ impl World {
         self.refresh_statics(&[])?;
         // CR 603.6c, 610.3d. The simultaneous departures are one event. CR 702.26k: a phased-out
         // permanent triggers nothing.
-        let events: Vec<_> = left
-            .iter()
-            .filter(|(_, phased_out)| !phased_out)
-            .map(|&(id, _)| left_the_game(id))
-            // CR 603.10c, 701.3d.
-            .chain(unattached.iter().map(crate::triggers::unattached_event))
-            // CR 603.10f, 104.3a. Conceding is a loss too.
-            .chain(losers.into_iter().map(|p| {
-                let kind = fineprint_dsl::ability::EventKind::PlayerLost;
-                crate::triggers::TriggerEvent::new(vec![kind]).with_player(p)
-            }))
-            .collect();
+        // CR 608.2h. The permanents that a player who lost controlled, as they last were.
+        let mut theirs = BTreeMap::new();
+        if self.asks_for(&["PLAYER_LOST"]) && self.asks_for(&["controlled"]) {
+            for &p in &losers {
+                let mut ids = before.permanents.ids();
+                ids.retain(|&id| before.live_controller(id) == Some(p));
+                theirs.insert(p, ids);
+            }
+        }
+        let events: Vec<_> =
+            left.iter()
+                .filter(|(_, phased_out)| !phased_out)
+                .map(|&(id, _)| left_the_game(id))
+                // CR 603.10c, 701.3d.
+                .chain(unattached.iter().map(crate::triggers::unattached_event))
+                // CR 603.10f, 104.3a. Conceding is a loss too.
+                .chain(losers.into_iter().map(|p| {
+                    let kind = fineprint_dsl::ability::EventKind::PlayerLost;
+                    let event = crate::triggers::TriggerEvent::new(vec![kind]).with_player(p);
+                    match theirs.remove(&p) {
+                        Some(ids) => event
+                            .with_field("controlled", crate::triggers::EventField::Objects(ids)),
+                        None => event,
+                    }
+                }))
+                .collect();
         if !events.is_empty() && !self.play.suppress_triggers {
             self.observe(&before, &events)?;
             // CR 800.4d.

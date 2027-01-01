@@ -170,6 +170,11 @@ fn unknown_filter<'a>(
             "player" => side(v),
             // The addition to a whole instruction doesn't look at the single draws.
             "exceptFirstDraw" => !extra && matches!(v, Field::Bool(_) | Field::Any),
+            // CR 702.29a. The card whose cycling ability causes the draw.
+            super::CYCLING_OF => {
+                matches!(v, Field::Predicate(_))
+                    && matches!(a.replace_with.as_slice(), [ReplacementOp::Instead { .. }])
+            }
             // It looks at the whole instruction, so nothing about a single draw goes with it.
             super::AT_LEAST => {
                 matches!(v, Field::Int(2..))

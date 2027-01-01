@@ -215,6 +215,7 @@ pub(crate) fn subject_shape(kind: EventKind) -> SubjectShape {
         | K::Firebend
         | K::Airbend
         | K::Investigated
+        | K::TargetsChosen
         | K::EmpoweredAlly
         | K::ChanceDecided
         | K::Learned

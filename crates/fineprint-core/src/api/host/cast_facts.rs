@@ -9,7 +9,9 @@
 use super::environment::context;
 use super::*;
 use crate::memory::{CAST_FACT, ChoiceValue};
-use fineprint_dsl::ability::{RuleKind, RuleModification, StaticAbilityAST, StaticEffect};
+use fineprint_dsl::ability::{
+    AbilityAST, RuleKind, RuleModification, StaticAbilityAST, StaticEffect,
+};
 use fineprint_dsl::expr::{ValueExpressionAST, Zone};
 
 const REMEMBER_AT_CAST: &str = "REMEMBER_AT_CAST";
@@ -55,6 +57,39 @@ fn is_fact(rule: &RuleModification) -> bool {
             .params
             .get("action")
             .is_some_and(|v| v == REMEMBER_AT_CAST)
+}
+
+/// The action of a `ZONE_RULE` by which the other effects of the same static ability go on until end
+/// of turn after the permanent has left the battlefield (CR 611.3b is the rule without it).
+const OUTLASTS_SOURCE: &str = "OUTLASTS_SOURCE";
+
+fn outlasts(rule: &RuleModification) -> bool {
+    rule.kind == RuleKind::ZoneRule
+        && (rule.params.get("action")).is_some_and(|v| v == OUTLASTS_SOURCE)
+}
+
+/// What goes on of `a` once its source has left.
+fn outlasting(a: &StaticAbilityAST) -> Option<StaticAbilityAST> {
+    let mut rest = a.clone();
+    rest.effects
+        .retain(|e| !matches!(e, StaticEffect::Rule(rule) if outlasts(rule)));
+    // CR 114.4. An emblem carries it.
+    rest.base.functions_in = Some(vec![Zone::Command]);
+    (rest.effects.len() < a.effects.len() && !rest.effects.is_empty()).then_some(rest)
+}
+
+/// Whether nothing in `v` names the source of the ability, which is gone when it goes on.
+fn sourceless(v: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match v {
+        Value::Object(map) => {
+            map.get("ref")
+                .is_none_or(|r| r == "AFFECTED" || r == "CONTROLLER")
+                && map.values().all(sourceless)
+        }
+        Value::Array(items) => items.iter().all(sourceless),
+        _ => true,
+    }
 }
 
 /// The key and the value of a sound rule.
@@ -117,6 +152,30 @@ pub(super) fn cast_fact_fault(a: &StaticAbilityAST) -> Option<String> {
                 .into(),
         );
     }
+    let marks = |e: &StaticEffect| matches!(e, StaticEffect::Rule(rule) if outlasts(rule));
+    if a.effects.iter().any(marks) {
+        let bare = |e: &StaticEffect| {
+            !marks(e)
+                || matches!(e, StaticEffect::Rule(rule)
+                    if rule.params.len() == 1 && rule.cost.is_none())
+        };
+        let sound = a.base.functions_in.is_none()
+            && a.base.condition.is_none()
+            && a.effects.iter().all(bare)
+            && outlasting(a).is_some_and(|rest| {
+                rest.effects
+                    .iter()
+                    .all(|e| matches!(e, StaticEffect::Char(_)))
+                    && serde_json::to_value(&rest.effects).is_ok_and(|v| sourceless(&v))
+            });
+        if !sound {
+            return Some(
+                "ZONE_RULE OUTLASTS_SOURCE: it stands alone beside CHAR effects that don't name \
+                 the source, without functionsIn and condition"
+                    .into(),
+            );
+        }
+    }
     a.effects
         .iter()
         .any(|e| matches!(e, StaticEffect::Rule(rule) if is_fact(rule) && !sound(rule)))
@@ -128,6 +187,45 @@ pub(super) fn cast_fact_fault(a: &StaticAbilityAST) -> Option<String> {
 }
 
 impl World {
+    /// CR 611.2a. Static abilities that go on until end of turn after their source has left the
+    /// battlefield. An object in the command zone carries them until the cleanup step, so that they
+    /// still apply to whatever they describe.
+    pub(super) fn keep_outlasting(
+        &mut self,
+        before: &World,
+        events: &[crate::triggers::TriggerEvent],
+    ) -> Result<(), Interrupt> {
+        if !self.asks_for(&[OUTLASTS_SOURCE]) {
+            return Ok(());
+        }
+        // One object can be in several events of the same change.
+        let gone: std::collections::BTreeSet<ObjectId> = (events.iter())
+            .filter_map(|event| event.subject_pre)
+            .filter(|&id| before.permanents.get(id).is_some())
+            .filter(|&id| self.permanents.get(id).is_none())
+            .collect();
+        for id in gone {
+            let view = crate::interp::InterpEnv::object(before, id);
+            let Some((view, player)) = view.and_then(|v| v.controller.map(|p| (v, p))) else {
+                continue;
+            };
+            let kept: Vec<AbilityAST> = (view.characteristics.abilities.iter())
+                .filter_map(|a| match a {
+                    AbilityAST::Static(a) => outlasting(a).map(AbilityAST::Static),
+                    _ => None,
+                })
+                .collect();
+            if kept.is_empty() || self.has_lost(player) {
+                continue;
+            }
+            for id in self.give_emblems(&[player], &kept)? {
+                let memory = self.memories.get_mut_or_default(id);
+                memory.set_choice(super::tokens::BRIEF_EMBLEM, ChoiceValue::Number(1));
+            }
+        }
+        Ok(())
+    }
+
     /// CR 601.2b, 601.2h. Asks for what `CHOOSE_AT_CAST` rules of the spell `id` have chosen as `p`
     /// casts it.
     pub(super) fn make_cast_choices(

@@ -205,7 +205,7 @@ impl World {
     }
 
     /// Asks `p` for one of the numbers `offered`. A `hidden` answer is told to nobody else.
-    fn ask_number(
+    pub(super) fn ask_number(
         choices: &mut ChoiceContext<'_>,
         (p, source): (PlayerId, ObjectId),
         offered: &[u32],

@@ -420,7 +420,15 @@ impl CopyState for World {
                     _ => None,
                 })
                 .collect();
-            if let Err(err) = self.targeted_all(controller, id, new, players, old.is_empty()) {
+            // CR 115.7a, 707.10. A copy starts with the targets of the original, which nobody chooses.
+            let changed = !old.is_empty();
+            let told = self
+                .targeted_all(controller, id, new, players, !changed)
+                .and_then(|()| match changed {
+                    true => self.targets_chosen(controller, id, true),
+                    false => Ok(()),
+                });
+            if let Err(err) = told {
                 self.play.error = Some(err);
             }
         }

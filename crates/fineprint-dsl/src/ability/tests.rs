@@ -465,6 +465,7 @@ fn req_dsl_006_event_kind_closed_set() {
         "AIRBEND",
         "ENTERED_ATTACKING",
         "INVESTIGATED",
+        "TARGETS_CHOSEN",
         "EMPOWERED_ALLY",
         "LEARNED",
         "CHANCE_DECIDED",

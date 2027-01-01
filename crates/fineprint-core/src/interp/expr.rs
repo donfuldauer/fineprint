@@ -3043,6 +3043,7 @@ pub(crate) fn object_attr(env: &dyn InterpEnv, view: &ObjectView, attr: &ObjectA
                 .filter(|o| o.characteristics.subtypes.contains(kind))
                 .count(),
         ),
+        ObjectAttr::IsType(kind) => i64::from(view.characteristics.card_types.contains(kind)),
         ObjectAttr::KeywordSum(id) => {
             let numbers = view
                 .characteristics

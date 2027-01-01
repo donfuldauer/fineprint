@@ -452,6 +452,19 @@ impl LockedCost {
         self.life_payment
     }
 
+    /// CR 702.132a. What is left if another player pays `amount` of the generic mana. `None` if there
+    /// isn't as much.
+    pub(crate) fn assisted(&self, amount: u64) -> Option<LockedCost> {
+        let ManaPart::Payable(mana) = &self.mana else {
+            return None;
+        };
+        let left = crate::keywords::apply_assist(amount, mana).ok()?;
+        Some(LockedCost {
+            mana: ManaPart::Payable(left),
+            ..self.clone()
+        })
+    }
+
     /// The non-mana cost items, in order (base, then additional costs, then increases).
     #[must_use]
     pub fn other(&self) -> &[CostAST] {

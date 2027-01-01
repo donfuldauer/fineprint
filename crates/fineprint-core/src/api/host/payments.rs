@@ -78,7 +78,7 @@ pub(super) const COUNTERS_REMOVED: &str = "cost.object.countersRemoved";
 const MAX_VALUE_TAG: u32 = 20;
 
 /// The variable for the one card that was exiled for the cost, as it is in exile (CR 400.7, 608.2h).
-const COST_EXILED: &str = "$costExiled";
+pub(super) const COST_EXILED: &str = "$costExiled";
 /// Where the payment stores the id of that card.
 pub(super) const EXILED_CARD: &str = "cost.object.exiled.card";
 
@@ -727,6 +727,21 @@ fn printed_payment_label(nodes: &[CostAST]) -> String {
         ] = options.as_slice()
     {
         return format!("Discard a {color} card or a land with type {land}");
+    }
+    if let [CostAST::Composite { costs }] = nodes
+        && let [
+            CostAST::ExileFromZone {
+                selector: ObjectSelectorAST::Filter(filter),
+                ..
+            },
+            CostAST::PayMana { mana },
+        ] = costs.as_slice()
+        && let Some(PredicateAST::And(tests)) = filter.predicate.as_deref()
+        && let Some(PredicateAST::HasName {
+            value: WordRef::Name(name),
+        }) = tests.last()
+    {
+        return format!("Exile {name} and pay {mana}");
     }
     match nodes {
         [CostAST::PayLife { amount: Literal(n) }] => format!("Pay {n} life"),
@@ -4098,6 +4113,11 @@ impl World {
             || self
                 .with_source_tapped_for_mana(req, total)
                 .is_some_and(|board| board.can_pay_as_it_is(req, proposal, total, offer))
+            // CR 702.132a. Another player may help, but nothing is known to be payable that way.
+            || offer
+                && self
+                    .helped_total(req, total)
+                    .is_some_and(|rest| self.can_pay_as_it_is(req, proposal, &rest, offer))
     }
 
     /// The mana sources that an offer looks at.
@@ -4484,13 +4504,14 @@ impl World {
             && a.activation_price.as_deref().is_none_or(|price| {
                 price.on_target == Some(true) || self.intrinsic_price(p, id, price, None).is_ok()
             });
-        let controller = self.live_controller(id).unwrap_or(p);
+        let spell = self.spell_controller(id);
+        let controller = self.live_controller(id).or(spell).unwrap_or(p);
         let permitted_activators = a.activators.map(|who| {
             use fineprint_dsl::ability::ActivationPermission;
             InterpEnv::players(self)
                 .into_iter()
                 .filter(|&player| {
-                    perm.is_some_and(|o| !o.status().phased_out)
+                    (perm.is_some_and(|o| !o.status().phased_out) || spell.is_some())
                         && match who {
                             ActivationPermission::AnyPlayer => true,
                             ActivationPermission::Opponents => self.opponents(controller, player),
@@ -4635,14 +4656,21 @@ impl World {
                 }
                 // CR 601.2b, 601.2f. Replace the choice in place, retaining
                 // every common item. An unresolved node is unpayable.
-                for cost in &mut a.cost {
-                    if let CostAST::PayOneOf { options } = cost
-                        && let Some(chosen) = alternative.and_then(|i| options.get(i as usize))
-                    {
-                        *cost = chosen.clone();
+                let mut nodes = Vec::new();
+                for cost in a.cost.drain(..) {
+                    let chosen = match &cost {
+                        CostAST::PayOneOf { options } => {
+                            alternative.and_then(|i| options.get(i as usize).cloned())
+                        }
+                        _ => None,
+                    };
+                    match chosen {
+                        // Each part is an item of its own, so that its mana joins the total.
+                        Some(CostAST::Composite { costs }) => nodes.extend(costs),
+                        chosen => nodes.push(chosen.unwrap_or(cost)),
                     }
                 }
-                a.cost
+                nodes
             }
             CastKind::Spell {
                 cast_mode,

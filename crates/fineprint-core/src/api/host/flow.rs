@@ -239,6 +239,15 @@ fn err(e: impl std::fmt::Debug) -> ChoiceError {
 }
 
 /// Part of a definition can't be carried out.
+/// CR 601.2a, 707.12. Whether `action` casts a card or a copy of a card.
+fn casts_card(action: &Instruction) -> bool {
+    match action {
+        Instruction::CastFrom { .. } => true,
+        Instruction::NativeEffect(n) => n.id == "native.copy.cast_copy_of_card",
+        _ => false,
+    }
+}
+
 fn undone(e: impl std::fmt::Debug) -> ChoiceError {
     crate::choice::DefinitionError::new(format!("flow: {e:?}")).into()
 }
@@ -1052,7 +1061,7 @@ impl FlowHost for World {
         let expected = match action {
             Instruction::Draw { .. } => return Some(self.drawn_since(mark)),
             // CR 601.2a, 601.2i. The spells that were cast and are still on the stack.
-            Instruction::CastFrom { .. } => {
+            action if casts_card(action) => {
                 let batches = self.events.log().batches_since(mark);
                 let moves = batches.iter().flat_map(|b| &b.events);
                 let cast = moves.filter_map(|e| match e.outcome {

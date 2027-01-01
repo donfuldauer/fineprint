@@ -1177,6 +1177,11 @@ impl World {
             })
             .filter_map(|e| {
                 let params = &e.modification.params;
+                if e.action() == Some("GRANT_SPELL_METHOD")
+                    && params.get("method").is_some_and(|v| v == "assist")
+                {
+                    return Some(PaymentMethod::Assist);
+                }
                 if let Some(label) = params.get("method").and_then(|v| v.as_str()) {
                     return [
                         PaymentMethod::Convoke,

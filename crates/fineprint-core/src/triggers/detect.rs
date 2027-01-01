@@ -366,6 +366,8 @@ pub(crate) const ATTACK_POWER_BEFORE: &str = "attackPowerBefore";
 pub(crate) const MIN_ATTACK_POWER: &str = "minAttackPower";
 pub(crate) const FIRST_ATTACK_POWER: &str = "firstMinAttackPower";
 /// The filter of PLAYER_LOST for a creature that attacked the player this turn.
+/// The filter about the source of the effect that changed targets (CR 115.7a).
+pub(crate) const CHANGED_BY: &str = "changedBy";
 pub(crate) const ATTACKED_BY: &str = "attackedThisTurnBy";
 
 /// Whether `event` is one that `matcher` names for an effect of `source` and `controller`, read as
@@ -561,6 +563,11 @@ fn matches(
                 .subject_player
                 .is_some_and(|player| env.was_attacked_by(view, reg, player, p))
         }
+        // CR 115.7a. The source of the effect that changed the targets, if one did.
+        FilterValue::Predicate(p) if key == CHANGED_BY => event
+            .fields
+            .get(CHANGED_BY)
+            .is_none_or(|source| env.predicate_holds(view, reg, p, Some(source))),
         FilterValue::Bool(true)
             if key == "damagedBySourceThisTurn" && matcher.kind == EventKind::Dies =>
         {
