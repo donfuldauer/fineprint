@@ -3988,6 +3988,15 @@ impl World {
         Some(OwnSymbols::of(req.object, &cost))
     }
 
+    /// The object whose costs are paid. While its costs are announced, a spell is on the stack
+    /// already, and the object that `req` names is gone (CR 400.7, 601.2a).
+    fn paid_object(&self, req: &CastRequest) -> ObjectId {
+        let moved =
+            matches!(req.kind, CastKind::Spell { .. }) && self.zones.object(req.object).is_none();
+        let top = self.play.stack.last().filter(|_| moved);
+        top.map_or(req.object, |entry| entry.id)
+    }
+
     /// A scratch board on which the costs of `req` are looked at.
     fn previewing(&self, req: &CastRequest) -> World {
         let mut scratch = self.clone();
@@ -4039,6 +4048,8 @@ impl World {
             })
         {
             request.object = scratch.put_on_stack(req);
+        } else {
+            request.object = self.paid_object(req);
         }
         if let CastKind::Spell { cast_mode, .. } = &req.kind
             && cast_mode == "SNEAK"
@@ -4309,7 +4320,7 @@ impl World {
                     false => casting::Mana::Taps,
                 }
             };
-            let id = req.object;
+            let id = self.paid_object(req);
             let base = self.previewing(req);
             match casting::outlook(&base, player, id, id, &items, making, &mut budget) {
                 Outlook::Open => {}
