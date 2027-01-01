@@ -1239,6 +1239,97 @@ impl World {
             .collect()
     }
 
+    fn face_down_request(caster: PlayerId, object: ObjectId) -> CastRequest {
+        CastRequest {
+            caster,
+            object,
+            kind: CastKind::Spell {
+                face_index: 0,
+                cast_mode: "MORPH".into(),
+            },
+        }
+    }
+
+    /// The cards among `ids` that `caster` can cast face down without paying (CR 708.4).
+    pub(super) fn face_down_options(
+        &self,
+        caster: PlayerId,
+        mut ids: Vec<ObjectId>,
+    ) -> Result<Vec<ObjectId>, Interrupt> {
+        let mut probe = self.clone();
+        probe.play.rules = self.live_rules()?;
+        ids.retain(|&id| {
+            let Some(record) = probe.zones.object(id) else {
+                return false;
+            };
+            let zone = super::environment::zone(record.zone.kind());
+            probe.play.nested_cost = Some((id, vec![]));
+            let req = Self::face_down_request(caster, id);
+            !matches!(zone, Zone::Stack | Zone::Battlefield)
+                && probe.may_cast_as(&probe.play.rules, caster, zone, id, (0, "MORPH"))
+                && (probe.face_at(id, 0)).is_some_and(|face| probe.castable(&req, face))
+        });
+        Ok(ids)
+    }
+
+    /// Casts `object` face down without paying. The permanent that a `masked` spell becomes is
+    /// turned face up by [`World::unmask`].
+    pub(super) fn cast_face_down(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        caster: PlayerId,
+        object: ObjectId,
+        masked: bool,
+    ) -> Result<(), Interrupt> {
+        let card = self.zones.object(object).map(|o| o.card);
+        self.play.rules = self.live_rules()?;
+        let req = Self::face_down_request(caster, object);
+        self.with_cast_cost(object, Some(vec![]), None, |world| {
+            world.cast_with_timing(&req, choices, true)
+        })?;
+        if masked
+            && let Some(spell) = card.and_then(|card| self.zones.object_of_card(card))
+            && let Some((profile, _)) = self.play.cost_layers.get_mut(&spell)
+        {
+            *profile = super::resolve::MASKED.into();
+        }
+        Ok(())
+    }
+
+    /// CR 305.2, 608.2g. `player` plays `object` as an instruction resolves, as a land or as a
+    /// spell for its costs. `false` if no face of it can be played.
+    pub(super) fn play_from_effect(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        object: ObjectId,
+        source: Option<ObjectId>,
+    ) -> Result<bool, Interrupt> {
+        self.play.rules = self.live_rules()?;
+        let mut probe = self.clone();
+        probe.play.nested_cost = None;
+        probe.play.spending = Some((object, None));
+        let mut options = probe.nested_options(player, object, FRONT_OR_CHOSEN);
+        options.extend(probe.nested_land(player, object));
+        let chosen = Self::select_cast(choices, player, source, &options, false, true)?;
+        let Some(req) = chosen else {
+            return Ok(false);
+        };
+        if let CastKind::Spell {
+            face_index,
+            cast_mode,
+        } = &req.kind
+            && cast_mode == PLAY_LAND
+        {
+            self.play_land(choices, player, object, *face_index)?;
+        } else {
+            self.with_cast_cost(object, None, None, |world| {
+                world.cast_with_timing(req, choices, true)
+            })?;
+        }
+        Ok(true)
+    }
+
     /// CR 701.57a. The faces of `object` that `caster` can cast without paying the mana cost, as a
     /// spell with mana value `limit` or less.
     pub(super) fn free_options(

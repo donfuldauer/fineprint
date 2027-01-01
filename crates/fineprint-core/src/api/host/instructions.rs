@@ -2275,6 +2275,10 @@ impl World {
     ) -> Result<BusReport, Interrupt> {
         // The replacement pass consumes this marker before performing
         // nested actions. Keep it only for the outer batch observer.
+        self.unmask(
+            choices,
+            self.masked_in(batch.events().iter().map(|e| e.event())),
+        )?;
         let discard_by = self.play.hooks.discard_actor;
         let ceiling = self.replacements.counter_ceiling.take();
         // Nested proposals (e.g. milling for dredge) have already been

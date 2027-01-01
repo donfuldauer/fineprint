@@ -19,6 +19,15 @@ use fineprint_dsl::card::CardFaceDSL;
 use fineprint_dsl::effect::Instruction;
 use fineprint_dsl::expr::{ObjectSelectorAST, PredicateAST, ReferenceAST, Zone};
 
+/// The profile of a face-down spell, and of the permanent that it becomes, which is turned face up
+/// instead of dealing damage, being dealt damage or becoming tapped (see [`World::unmask`]).
+pub(super) const MASKED: &str = "MASKED";
+
+/// Whether the spell with this mark is face down, and the permanent enters face down.
+pub(super) fn face_down_mode(mode: &str) -> bool {
+    matches!(mode, "MORPH" | "DISGUISE" | MASKED)
+}
+
 pub(super) fn face_down_cast(req: &CastRequest) -> Option<&str> {
     match &req.kind {
         CastKind::Spell { cast_mode, .. } if matches!(cast_mode.as_str(), "MORPH" | "DISGUISE") => {
@@ -2259,7 +2268,7 @@ impl World {
             .cost_layers
             .get(&id)
             .map(|(profile, _)| profile.clone())
-            .filter(|profile| matches!(profile.as_str(), "MORPH" | "DISGUISE"));
+            .filter(|profile| face_down_mode(profile));
         let sneak = self.play.sneak.get(&id).copied().flatten();
         // CR 712.10, 702.146b. The permanent enters with the face that was up on the stack.
         let back = self.play.back_faces.contains(&id) && self.nonmodal_back(id).is_some();

@@ -1570,6 +1570,12 @@ pub struct PlayerControl {
     pending_combat: Vec<(PlayerId, PlayerId)>,
     /// The effect of the current combat phase, which goes before the one of the turn.
     combat: Option<(PlayerId, PlayerId)>,
+    /// The effect that lasts while one spell or ability resolves, which goes before the others.
+    resolution: Option<(PlayerId, PlayerId)>,
+    /// Spells on the stack during whose resolution a player is controlled, as `pending`.
+    spells: Vec<(ObjectId, PlayerId, PlayerId)>,
+    /// The player who can activate only mana abilities of their own lands at the moment.
+    land_mana: Option<PlayerId>,
 }
 
 /// A request routed to the player who decides it (CR 724.5).
@@ -1644,6 +1650,63 @@ impl PlayerControl {
             self.pending_combat.encode_canonical(out);
             self.combat.encode_canonical(out);
         }
+        if !(self.spells.is_empty() && self.resolution.is_none() && self.land_mana.is_none()) {
+            out.extend_from_slice(b"resolution-control");
+            self.resolution.encode_canonical(out);
+            self.spells.encode_canonical(out);
+            self.land_mana.encode_canonical(out);
+        }
+    }
+
+    /// `controller` controls `controlled` until the spell or ability that resolves now has
+    /// finished resolving.
+    pub(crate) fn control_resolution(&mut self, controlled: PlayerId, controller: PlayerId) {
+        self.resolution = Some((controlled, controller)).filter(|(of, by)| of != by);
+    }
+
+    /// `controller` controls `controlled` while the spell `spell` resolves.
+    pub(crate) fn control_during(
+        &mut self,
+        spell: ObjectId,
+        controlled: PlayerId,
+        controller: PlayerId,
+    ) {
+        self.spells.retain(|(id, ..)| *id != spell);
+        if controlled != controller {
+            self.spells.push((spell, controlled, controller));
+        }
+    }
+
+    /// `object` begins to resolve. What was noted for a spell that left the stack is dropped.
+    pub(crate) fn begin_resolution(
+        &mut self,
+        object: ObjectId,
+        on_stack: impl Fn(ObjectId) -> bool,
+    ) {
+        let own = self.spells.iter().find(|(id, ..)| *id == object);
+        self.resolution = own.map(|&(_, of, by)| (of, by));
+        self.spells
+            .retain(|(id, ..)| *id != object && on_stack(*id));
+    }
+
+    /// The spell or ability has finished resolving.
+    pub(crate) fn end_resolution(&mut self) {
+        self.resolution = None;
+        self.land_mana = None;
+    }
+
+    /// Who is controlled by whom until the end of this resolution.
+    pub(crate) fn resolution(&self) -> Option<(PlayerId, PlayerId)> {
+        self.resolution
+    }
+
+    /// Whether `player` can activate only mana abilities of lands that they control.
+    pub(crate) fn only_land_mana(&self, player: PlayerId) -> bool {
+        self.land_mana == Some(player)
+    }
+
+    pub(crate) fn limit_mana(&mut self, player: Option<PlayerId>) {
+        self.land_mana = player;
     }
 
     /// CR 724.1, 724.1a. `controller` controls `controlled` during the next combat phase of a turn
@@ -1714,6 +1777,9 @@ impl PlayerControl {
         self.pending_combat
             .retain(|&(controlled, controller)| controlled != player && controller != player);
         self.combat = (self.combat).filter(|&(of, by)| of != player && by != player);
+        self.resolution = (self.resolution).filter(|&(of, by)| of != player && by != player);
+        self.spells
+            .retain(|&(_, of, by)| of != player && by != player);
         if let Some((controlled, controller)) = &mut self.active {
             controlled.remove(&player);
             if *controller == player || controlled.is_empty() {
@@ -1726,6 +1792,11 @@ impl PlayerControl {
     /// controlled, otherwise `player` (CR 724.5, CR 724.8, CR 724.9).
     #[must_use]
     pub fn controller_of(&self, player: PlayerId) -> PlayerId {
+        if let Some((controlled, controller)) = self.resolution
+            && controlled == player
+        {
+            return controller;
+        }
         if let Some((controlled, controller)) = self.combat
             && controlled == player
         {
@@ -1820,6 +1891,11 @@ impl PlayerControl {
             && *controller == viewer
         {
             players.extend(controlled);
+        }
+        if let Some((controlled, controller)) = self.resolution
+            && controller == viewer
+        {
+            players.insert(controlled);
         }
         players
     }

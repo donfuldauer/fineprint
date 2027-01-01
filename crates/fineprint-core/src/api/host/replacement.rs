@@ -4515,7 +4515,7 @@ impl World {
     ) -> Result<Entry, Interrupt> {
         // CR 708.3. A spell cast face down enters face down.
         let profile = self.play.cost_layers.get(&object).map(|(mode, _)| mode);
-        let down = profile.filter(|mode| matches!(mode.as_str(), "MORPH" | "DISGUISE"));
+        let down = profile.filter(|mode| super::resolve::face_down_mode(mode));
         let down = down.cloned();
         self.plan_entry_excluding(c, object, controller, None, None, down)
     }

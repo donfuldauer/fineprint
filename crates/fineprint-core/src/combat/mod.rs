@@ -29,6 +29,7 @@ pub use block::{
     block_witness, check_block_declaration, declare_blockers, declare_blockers_payload,
     max_block_requirements, total_block_cost,
 };
+pub(crate) use damage::assigning;
 pub use damage::{
     Assignment, Attacked, CombatDamage, CombatantFacts, DamageHost, DamageIllegal, DamageOutcome,
     DamageStart, DamageState, DamageStep, MAX_ASSIGNMENT_ATTEMPTS, Trample, begin_damage,
