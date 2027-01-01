@@ -2083,16 +2083,23 @@ impl World {
         };
         let mut found: Vec<(ZoneKind, CardDefinitionDSL)> = (originals.iter())
             .filter_map(|&id| {
-                // A copy of the card of a permanent, there or gone, is made in exile.
                 let (zone, card) = match self.zones.object(id) {
-                    Some(o) => (o.zone.kind(), o.card),
-                    None => (ZoneKind::Battlefield, self.lki.get(id)?.card()),
+                    Some(o) => (Some(o.zone.kind()), o.card),
+                    None => (None, self.lki.get(id)?.card()),
                 };
+                let def = self.defs.get(&card)?.clone();
+                // A token isn't a card, and has no characteristics off the battlefield.
+                let token = matches!(
+                    def.layout,
+                    fineprint_dsl::card::LayoutBehavior::Token
+                        | fineprint_dsl::card::LayoutBehavior::DfcToken
+                );
                 let zone = match zone {
-                    ZoneKind::Battlefield => ZoneKind::Exile,
-                    zone => zone,
+                    // A copy of the card of a permanent, there or gone, is made in exile.
+                    None | Some(ZoneKind::Battlefield) if !token => ZoneKind::Exile,
+                    zone => zone?,
                 };
-                Some((zone, self.defs.get(&card)?.clone()))
+                Some((zone, def))
             })
             .collect();
         if let Some(named) = named {
