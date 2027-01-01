@@ -152,10 +152,12 @@ or is deferred. `KeywordRegistry::with_all()` holds every family. The unit tests
 | ext_c | `ext_c.rs` | `register_ext_c` | `EXT_C_IDS` | 702.101-702.136 | 23 |
 | ext_d | `ext_d.rs` | `register_ext_d` | `EXT_D_IDS` | 702.137-702.171 | 24 |
 | ext_e | `ext_e.rs` | `register_ext_e` | `EXT_E_IDS` | 702.177-702.196 | 17 |
+| digital | `digital.rs` | `register_digital` | `DIGITAL_IDS` | none (`docs/EXT-DIGITAL.md`) | 1 |
 | keyword actions | `actions.rs` | `expand_action` (not registry macros) | `ACTION_IDS` | CR 701 | 71 ids |
 
-The ten families total 192 macros (`KeywordRegistry::with_all().ids().len()`); with the three
-deferred keywords below they account for the vocabulary's 195 keyword abilities.
+The eleven families total 193 macros (`KeywordRegistry::with_all().ids().len()`); with the three
+deferred keywords below they account for the vocabulary's 196 keyword abilities: 195 of CR 702 and
+PRISMATIC, which `vocab` adds with the rule reference `EXT-DIGITAL`.
 
 Deferred keywords (`DEFERRED_KEYWORDS`, `deferred_keyword(id)`):
 

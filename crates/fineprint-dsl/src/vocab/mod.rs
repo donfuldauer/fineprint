@@ -50,6 +50,10 @@ pub const VOCABULARY_VERSION: u32 = 2;
 /// The color words a token face may carry, in canonical (WUBRG) order.
 pub const COLOR_WORDS: [&str; 5] = ["white", "blue", "black", "red", "green"];
 
+/// The rule reference of a keyword ability that `docs/EXT-DIGITAL.md` describes and the CR doesn't
+/// have.
+pub const EXTENSION_REF: &str = "EXT-DIGITAL";
+
 /// The committed vocabulary file, embedded at compile time.
 const BUNDLED_JSON: &[u8] = include_bytes!("../../data/vocab.json");
 
@@ -72,7 +76,8 @@ pub struct RulesVocabulary {
     /// Subtype lists by card type, one group per CR 205.3 list rule, in CR order (CR 205.3).
     #[serde(rename = "subtypeGroups")]
     pub subtype_groups: Vec<SubtypeGroup>,
-    /// Keyword abilities, one per CR 702 heading, in CR order (CR 702).
+    /// Keyword abilities, one per CR 702 heading, in CR order (CR 702), then those of extensions
+    /// with the rule reference [`EXTENSION_REF`].
     #[serde(rename = "keywordAbilities")]
     pub keyword_abilities: Vec<Keyword>,
     /// Keyword actions, one per CR 701 heading, in CR order (CR 701).
@@ -114,7 +119,7 @@ pub struct Keyword {
     /// The normalized heading name.
     #[serde(rename = "name")]
     pub name: String,
-    /// The heading rule (`702.9`).
+    /// The heading rule (`702.9`), or [`EXTENSION_REF`] for a keyword ability outside the CR.
     #[serde(rename = "ruleRef")]
     pub rule_ref: String,
 }
@@ -581,7 +586,9 @@ fn check_keywords(
         if !names.insert(k.name.as_str()) {
             return Err(invalid(format!("{p}.name"), "duplicate keyword name"));
         }
-        check_rule_ref(&k.rule_ref, &format!("{p}.ruleRef"))?;
+        if path != "keywordAbilities" || k.rule_ref != EXTENSION_REF {
+            check_rule_ref(&k.rule_ref, &format!("{p}.ruleRef"))?;
+        }
     }
     Ok(())
 }

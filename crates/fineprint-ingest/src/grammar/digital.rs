@@ -501,7 +501,9 @@ impl Targets {
                 if plural != params.get("count").is_some() && params["kind"] != "DUPLICATE" {
                     return None;
                 }
-                if tail.starts_with(". the duplicate") && params["kind"] != "DUPLICATE" {
+                if (tail.starts_with(". the duplicate") || tail.starts_with(". that duplicate"))
+                    && params["kind"] != "DUPLICATE"
+                {
                     return None;
                 }
                 let shuffle = tail.ends_with(" then shuffle");
@@ -779,7 +781,7 @@ pub(super) fn perpetual<'i>(
                     }
                 }
             }
-            Rule::digital_quoted => {
+            Rule::digital_quoted | Rule::digital_also => {
                 let quote = part.into_inner().next()?;
                 let grants = super::forms::quoted(vocab, "granted", (0, 0), quote.as_str())?;
                 if grants.iter().any(|a| {
@@ -1299,6 +1301,11 @@ mod tests {
                 "PERPETUAL",
             ),
             (
+                r#"Target creature perpetually gains prismatic and "{T}: Draw a card.""#,
+                "Perpetual",
+                "PERPETUAL",
+            ),
+            (
                 "Target creature's base power perpetually becomes 0.",
                 "Perpetual",
                 "PERPETUAL",
@@ -1353,6 +1360,10 @@ mod tests {
                     params["objects"]["conditions"][0]["player"]["ref"],
                     "CONTROLLER"
                 );
+            }
+            if text.contains("prismatic and") {
+                assert_eq!(params["keywords"], json!(["PRISMATIC"]));
+                assert_eq!(params["abilities"][0]["kind"], "ACTIVATED");
             }
             if text.ends_with("battlefield tapped.") {
                 assert_eq!(params["putOntoBattlefield"], "TAPPED");
@@ -1483,6 +1494,12 @@ mod tests {
                 "/params/thenEdit/keywords",
                 json!(["FLYING"]),
             ),
+            (
+                "Conjure a duplicate of target creature into your hand. That duplicate perpetually gains prismatic.",
+                "Conjure",
+                "/params/thenEdit/keywords",
+                json!(["PRISMATIC"]),
+            ),
         ] {
             let mut input = example(line, annotation);
             if line.contains("perpetually") {
@@ -1514,6 +1531,7 @@ mod tests {
         for line in [
             "Seek two cards. That card perpetually gains flying.",
             "Seek a card. The duplicate perpetually gains haste.",
+            "Seek a card. That duplicate perpetually gains haste.",
             "Seek a creature card. It perpetually gains an unknown ability.",
             "Seek a creature card. It perpetually gains flying. Then shuffle.",
         ] {

@@ -18,11 +18,11 @@ use serde_json::{Value, json};
 
 use super::test_support::kw;
 use super::{
-    COMBAT_IDS, COST_IDS, DEFERRED_KEYWORDS, EVERGREEN_IDS, EXT_A_IDS, EXT_B_IDS, EXT_C_IDS,
-    EXT_D_IDS, EXT_E_IDS, KeywordError, KeywordMacro, KeywordRegistry, PAYMENT_IDS, ParamKind,
-    TRIGGER_IDS, deferred_keyword, register_combat, register_costs, register_evergreen,
-    register_ext_a, register_ext_b, register_ext_c, register_ext_d, register_ext_e,
-    register_payment, register_triggers,
+    COMBAT_IDS, COST_IDS, DEFERRED_KEYWORDS, DIGITAL_IDS, EVERGREEN_IDS, EXT_A_IDS, EXT_B_IDS,
+    EXT_C_IDS, EXT_D_IDS, EXT_E_IDS, KeywordError, KeywordMacro, KeywordRegistry, PAYMENT_IDS,
+    ParamKind, TRIGGER_IDS, deferred_keyword, register_combat, register_costs, register_digital,
+    register_evergreen, register_ext_a, register_ext_b, register_ext_c, register_ext_d,
+    register_ext_e, register_payment, register_triggers,
 };
 
 /// The synthetic card every instance is on.
@@ -135,6 +135,10 @@ fn req_dsl_014_completeness_macro_citations_match_the_vocabulary() {
         let (name, rule_ref) = &vocab[m.id];
         assert_eq!(m.name, name, "{}: name", m.id);
         assert_eq!(m.cr_ref, rule_ref, "{}: cr_ref", m.id);
+        if m.cr_ref == fineprint_dsl::vocab::EXTENSION_REF {
+            assert!(DIGITAL_IDS.contains(&m.id) && m.cr_rules.is_empty());
+            continue;
+        }
         assert!(!m.cr_rules.is_empty(), "{}: cr_rules is empty", m.id);
         let distinct: BTreeSet<_> = m.cr_rules.iter().collect();
         assert_eq!(
@@ -170,7 +174,7 @@ fn req_dsl_014_completeness_macro_citations_match_the_vocabulary() {
 #[test]
 fn req_dsl_014_completeness_family_constants_match_registration() {
     type Register = fn(&mut KeywordRegistry) -> Result<(), KeywordError>;
-    let families: [(&str, &[&str], Register); 10] = [
+    let families: [(&str, &[&str], Register); 11] = [
         ("evergreen", EVERGREEN_IDS, register_evergreen),
         ("combat", COMBAT_IDS, register_combat),
         ("costs", COST_IDS, register_costs),
@@ -181,6 +185,7 @@ fn req_dsl_014_completeness_family_constants_match_registration() {
         ("ext_c", EXT_C_IDS, register_ext_c),
         ("ext_d", EXT_D_IDS, register_ext_d),
         ("ext_e", EXT_E_IDS, register_ext_e),
+        ("digital", DIGITAL_IDS, register_digital),
     ];
     let mut union = BTreeSet::new();
     for (name, ids, f) in families {
