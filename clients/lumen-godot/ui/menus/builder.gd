@@ -329,6 +329,9 @@ func _build_filters() -> void:
 	var reset := UiButton.make("Reset filters", _reset)
 	reset.name = "Reset"
 	%Filters.add_child(reset)
+	# What the filters leave stands at the end of their last line.
+	%Filters.move_child(%Matches, -1)
+	_syncs.append(func() -> void: reset.visible = not (_filters.text.is_empty() and _filters.edition.is_empty() and _filters.legal and not _filters.read and [_filters.colors, _filters.values, _filters.types, _filters.rarities].all(func(l: Array) -> bool: return l.is_empty())))
 	%ResetToo.pressed.connect(_reset)
 
 func _type() -> void:
