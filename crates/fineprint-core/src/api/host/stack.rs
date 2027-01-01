@@ -424,9 +424,12 @@ impl CopyState for World {
             let changed = !old.is_empty();
             let told = self
                 .targeted_all(controller, id, new, players, !changed)
-                .and_then(|()| match changed {
-                    true => self.targets_chosen(controller, id, true),
-                    false => Ok(()),
+                .and_then(|()| {
+                    if changed {
+                        self.targets_chosen(controller, id, true)
+                    } else {
+                        Ok(())
+                    }
                 });
             if let Err(err) = told {
                 self.play.error = Some(err);
