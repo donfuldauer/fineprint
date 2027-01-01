@@ -63,10 +63,6 @@ fn set(w: &mut World, id: ObjectId, abilities: Value) {
     live(w);
 }
 
-fn rule(rule: Value) -> Value {
-    json!([{"kind":"STATIC","abilityId":"test.rule","effects":[rule]}])
-}
-
 /// A world in the first main phase of P1's turn, and P1's permanent.
 fn main_phase() -> (World, ObjectId) {
     let (mut w, source) = world(3, 1);
@@ -331,7 +327,7 @@ fn req_dsl_013_player_protected_from_a_player() {
     live(&mut w);
     let rules = w.live_rules().unwrap();
     let entries = rules.entries(RuleKind::TargetingRule);
-    let [one] = &entries[..] else {
+    let [one] = entries else {
         panic!("one rule")
     };
     assert_eq!(one.modification.params["source_player"], json!(P2.get()));
