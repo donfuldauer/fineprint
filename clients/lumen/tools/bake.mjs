@@ -5,7 +5,8 @@
 // Paint illustrations from art/<plane>/<slug>.glsl. See art/README.md.
 //   node tools/bake.mjs <slug|plane|all>... [--preview dir] [--size 320] [--sheet sheet.png] [--cols 4]
 //   node tools/bake.mjs <slug|plane|all>... --only-sheet sheet.png      (no painting)
-// Without --preview it writes public/art/<slug>.webp and <slug>.d.webp.
+// Without --preview it writes public/art/<slug>.webp and <slug>.d.webp. Portraits stay beside their scene,
+// without a depth map, and `node tools/portraits.mjs` cuts the circles out of them.
 import { chromium } from "@playwright/test";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -18,6 +19,7 @@ const option = (name, value) => { const i = args.indexOf("--" + name); return i 
 const preview = option("preview"), onlySheet = option("only-sheet"), sheet = option("sheet") ?? onlySheet, cols = Number(option("cols", "4"));
 const previewWidth = Math.round(Number(option("size", "320")) / 4) * 4;
 const out = preview ?? join(root, "public/art");
+const folder = (f) => (f.plane === "portraits" && !preview ? join(art, "portraits") : out);
 
 // Defaults per folder. A scene overrides any of them with a line such as  //@ exposure 1.2
 const BASE = { exposure: 1, contrast: 0.35, saturation: 1.12, vignette: 0.55, bloom: 1, ink: 0.8, brush: 1, lift: [0.018, 0.014, 0.026], gain: [1, 0.985, 0.95], inkCol: [0.10, 0.06, 0.12], focus: [0.5, 0.4, 0.42, 0], maxBytes: 110_000 };
@@ -26,7 +28,7 @@ const PLANES = {
   vesper: { lift: [0.026, 0.014, 0.030], gain: [1.0, 0.95, 0.93], inkCol: [0.10, 0.04, 0.10] },
   neon: { lift: [0.012, 0.016, 0.040], gain: [1.0, 0.97, 1.0], inkCol: [0.04, 0.04, 0.12], saturation: 1.18 },
   meridian: { lift: [0.016, 0.014, 0.038], gain: [0.96, 0.98, 1.0], inkCol: [0.05, 0.04, 0.13] },
-  lands: {}, gallery: {},
+  lands: {}, portraits: {}, gallery: {},
 };
 
 const files = readdirSync(art, { withFileTypes: true }).filter((d) => d.isDirectory() && d.name !== "lib")
@@ -80,8 +82,8 @@ try {
     Object.assign(o, preview ? { width: previewWidth, height: previewWidth * 1.4, ss: 1, tile: 128, preview: true } : { width: 640, height: 896, ss: 2, tile: 160 });
     try {
       const r = await page.evaluate(([a, b]) => window.paint(a, b), [frag, o]);
-      writeFileSync(join(out, `${f.slug}.${ext}`), Buffer.from(r.picture, "base64"));
-      writeFileSync(join(out, `${f.slug}.d.${ext}`), Buffer.from(r.depth, "base64"));
+      writeFileSync(join(folder(f), `${f.slug}.${ext}`), Buffer.from(r.picture, "base64"));
+      if (folder(f) === out) writeFileSync(join(out, `${f.slug}.d.${ext}`), Buffer.from(r.depth, "base64"));
       const s = (x) => (x / 1000).toFixed(1) + "s";
       console.log(`${f.slug}: compile ${s(r.times.compile)}, march ${s(r.times.march)}, post ${s(r.times.post)}, ${Math.round(r.picture.length * 0.75 / 1000)} KB${r.times.quality ? " q" + r.times.quality.toFixed(2) : ""}, depth ${r.range.map((x) => x.toFixed(2)).join("..")}${r.bad ? `, ${r.bad} BAD PIXELS` : ""}`);
     } catch (e) {

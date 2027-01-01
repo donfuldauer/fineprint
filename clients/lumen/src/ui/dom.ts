@@ -3,6 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 import type { CardFace, ManaColor, Sound } from "../contracts";
+import { faceArt } from "../portraits";
 import { icon, type IconName } from "./icons";
 
 export type Child = Node | string | null | undefined | false;
@@ -88,12 +89,13 @@ export const HUES: Record<string, string> = {
 export const hue = (colors: readonly string[]) => HUES[colors.length > 1 ? "M" : colors[0] ?? "C"];
 
 /** A framed picture of an illustration. The painted ground stays if the file is missing. */
-export function artwork(url: string, cls: string, colors: readonly string[] = []) {
+export function artwork(url: string, cls: string, colors: readonly string[] = [], lazy = false) {
   const ground = el("span", "lx-art " + cls);
   ground.style.setProperty("--hue", hue(colors));
   const img = el("img");
   img.alt = "";
   img.decoding = "async";
+  if (lazy) img.loading = "lazy";
   img.draggable = false;
   img.onload = () => ground.classList.add("ready");
   img.onerror = () => img.remove();
@@ -101,6 +103,9 @@ export function artwork(url: string, cls: string, colors: readonly string[] = []
   ground.append(img);
   return ground;
 }
+
+/** The face of a player. Lazy, because the picker holds many. */
+export const playerFace = (artUrl: (slug: string) => string, id: string) => artwork(artUrl(faceArt(id)), "avatar", [], true);
 
 export type Portrait = (face: CardFace, width: number) => Promise<HTMLCanvasElement>;
 

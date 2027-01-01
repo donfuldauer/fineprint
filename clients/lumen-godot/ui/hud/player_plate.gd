@@ -26,7 +26,6 @@ var _roll: Tween
 func _ready() -> void:
 	(%Face as UiButton).pressed.connect(pressed.emit)
 	for zone in ZONES: if zone != "hand": _count(zone).pressed.connect(zone_pressed.emit.bind(zone))
-	(%Pic as ArtPicture).portrait()
 	(%Pic as ArtPicture).shade = ArtPicture.Shade.PORTRAIT
 
 func _count(zone: String) -> UiButton: return get_node("%" + zone.capitalize())
@@ -41,7 +40,7 @@ func update(s: UiTypes.SeatState) -> void:
 	(%Name as Label).text = s.name
 	(%Bot as Control).visible = not s.human
 	(%Face as UiButton).named("%s, %d life%s" % [s.name, s.life, ", out of the game" if s.lost else ", taking their turn" if s.active else ""])
-	if (%Pic as ArtPicture).slug != s.avatar: (%Pic as ArtPicture).slug = s.avatar
+	if (%Pic as ArtPicture).slug != Portraits.art(s.avatar): (%Pic as ArtPicture).portrait(s.avatar)
 	(%Pic as ArtPicture).grade = Vector2(0.0, 0.6) if s.lost else Vector2.ONE
 	modulate = Color(0.65, 0.65, 0.65) if s.lost else Color.WHITE
 	_paint_counts(s)

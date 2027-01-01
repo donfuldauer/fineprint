@@ -36,8 +36,7 @@ func _read_loadout(l: Dictionary) -> void:
 	if loadout.name == "": loadout.name = "Wayfarer"
 	loadout.battlefield = _pick(BATTLEFIELDS, l.get("battlefield"), "auto")
 	loadout.companion = _pick(COMPANIONS, l.get("companion"), "ember")
-	var avatar: Variant = l.get("avatar")
-	loadout.avatar = avatar if avatar is String and RegEx.create_from_string("^[a-z0-9_]{1,40}$").search(avatar) else "ixaru"
+	loadout.avatar = _pick(PackedStringArray(Portraits.names().keys()), l.get("avatar"), "ixaru")
 	loadout.sleeve = _pick(SLEEVES, l.get("sleeve"), "ember")
 	loadout.styles = _entries(l.get("styles"), func(v: Variant) -> bool: return v is String and v in STYLES)
 	loadout.foils = _entries(l.get("foils"), func(v: Variant) -> bool: return v is bool)

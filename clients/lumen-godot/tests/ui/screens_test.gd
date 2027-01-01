@@ -139,6 +139,7 @@ func _menus() -> void:
 	var friends: Node = menus.find_child("Companions", true, false).get_node(^"%Grid")
 	(friends.get_child(4) as UiButton).pressed.emit()
 	check("no companion", (_got[0] as UiTypes.Loadout).companion == "" and _got[1].companion == "" and _got[1].screen == "cosmetics", _got)
+	_portraits(menus)
 	menus.error("Something [b]went[/b] wrong")
 	check("error", (menus.get_node(^"%Error") as Control).visible)
 	menus.hide_menus()
@@ -281,6 +282,19 @@ func _unread(menus: Menus) -> void:
 	browse.dismiss()
 	menus.state.card_gaps = Callable()
 	menus.state.deck_gaps = Callable()
+
+## Lumen's own faces are offered, whatever cards are loaded.
+func _portraits(menus: Menus) -> void:
+	var names := Portraits.names()
+	var faces: Array[Node] = menus.find_child("Portraits", true, false).find_children("*", "Ware", true, false)
+	check("every portrait", names.size() > 40 and faces.map(func(w: Ware) -> String: return w.accessibility_name) == names.values(), faces.size())
+	check("painted", faces.all(func(w: Ware) -> bool: return (w.get_node(^"%Picture") as ArtPicture).texture != null))
+	_got.clear()
+	(faces[names.keys().find("ember_fox")] as Ware).pressed.emit()
+	check("portrait chosen", (_got[0] as UiTypes.Loadout).avatar == "ember_fox", _got)
+	check("free faces", Portraits.pick_free(["ixaru", "ash_smith"], []) == "ixaru" and Portraits.pick_free(["ixaru", "ash_smith"], ["ixaru"]) == "ash_smith" \
+		and Portraits.pick_free(["", "gone"], names.keys().slice(0, 3)) == names.keys()[3])
+	for id in (load("res://game/match/seats.tres") as MatchSeats).faces: check("face " + id, Portraits.has(id))
 
 func _gallery(menus: Menus) -> void:
 	menus.go("gallery")

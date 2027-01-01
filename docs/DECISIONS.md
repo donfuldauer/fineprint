@@ -20833,3 +20833,15 @@ loyalty) and it can do so now, simple mana from other sources needs no trial on 
 seconds per answer with many permanents.
 **Alternatives:** Keeping the values across changes (each change of the world would have to say
 what it makes out of date).
+
+## Lumen — portraits belong to the client
+
+**Decision:** The portraits that a player can choose are a fixed list (`clients/lumen/src/portraits.json`)
+that both clients read. It no longer comes from the loaded cards. A saved portrait that is not in the list
+becomes the first one.
+**Decision:** At the table everyone gets a face that nobody else wears: the lead card of the deck if it is in
+the list, else the usual face of that computer player, else any free one.
+**Rationale:** Imported cards have no illustrations. All of them together made one empty portrait, the
+built-in ones were gone, and opponents with imported decks had no face.
+**Alternatives:** Showing the painted stand-in of an imported card as a portrait (it has no face, and a
+circle cuts it badly).
