@@ -438,23 +438,27 @@ impl World {
         let &[first, second] = objects.as_slice() else {
             return Ok(());
         };
-        let (one, other) = (self.text_box(first)?, self.text_box(second)?);
+        let (one, other) = (self.text_box(first)?.0, self.text_box(second)?.0);
         self.affect(ctx, &[first], Layer::L3, other, &duration)?;
         self.affect(ctx, &[second], Layer::L3, one, &duration)?;
         self.refresh_statics(&[first, second])
     }
 
-    /// The text box of the permanent `id` as layer 3 leaves it.
-    fn text_box(&self, id: ObjectId) -> Result<LayerModification, Interrupt> {
+    /// The text box of the permanent `id` as layer 3 leaves it, and the abilities in it.
+    pub(super) fn text_box(
+        &self,
+        id: ObjectId,
+    ) -> Result<(LayerModification, Vec<fineprint_dsl::ability::AbilityAST>), Interrupt> {
         let board = Board::of(self);
         let env = crate::state::GameEnvironment::new(&self.game, &board);
         let live = crate::layers::copiable_values(self.game.effects(), &env, id)
             .map_err(|e| failure(e.to_string()))?
             .characteristics;
         let live = crate::layers::statics::reworded(&self.game, id, &live).unwrap_or(live);
-        Ok(LayerModification::SetTextBox {
+        let text = LayerModification::SetTextBox {
             rules_text: live.rules_text,
-            abilities: live.abilities,
-        })
+            abilities: live.abilities.clone(),
+        };
+        Ok((text, live.abilities))
     }
 }

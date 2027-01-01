@@ -382,6 +382,11 @@ impl World {
         expiry.insert(id, (at, EvalContext::new(payer)));
     }
 
+    /// The effect `id` ends at `at`, read with `ctx`.
+    pub(super) fn expire_in_context(&mut self, id: EffectId, at: ExpiryHook, ctx: EvalContext) {
+        self.play.hooks.flow.expiry.insert(id, (at, ctx));
+    }
+
     // CR 611.2a–b. Remember the resolving context, including its controller and targets.
     /// Whether `id` is a resolved effect on characteristics, players or rules.
     pub(super) fn is_flow_effect(&self, id: EffectId) -> bool {

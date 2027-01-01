@@ -757,7 +757,7 @@ impl CostHost for Fake {
         self.mana_values.get(&object).copied().unwrap_or(0)
     }
 
-    fn waterbend_tappers(&self, _player: PlayerId) -> Vec<ObjectId> {
+    fn waterbend_tappers(&self, _player: PlayerId, _creatures: bool) -> Vec<ObjectId> {
         self.tappers
             .iter()
             .copied()
@@ -1659,12 +1659,24 @@ fn node_forage() {
 fn node_waterbend() {
     let mut fake = Fake::new();
     fake.pool.add(ManaUnit::new(ManaType::Colorless, o(60)));
-    let (s, r) = pay(&fake, &CostAST::Waterbend { mana: mana("{2}") });
+    let (s, r) = pay(
+        &fake,
+        &CostAST::Waterbend {
+            mana: mana("{2}"),
+            creatures_only: false,
+        },
+    );
     assert!(r.is_ok());
     assert!(s.pool.is_empty());
     assert_eq!(s.tapped, set(&[11]));
     // The pool alone: nothing is tapped.
-    let (s, r) = pay(&fake, &CostAST::Waterbend { mana: mana("{1}") });
+    let (s, r) = pay(
+        &fake,
+        &CostAST::Waterbend {
+            mana: mana("{1}"),
+            creatures_only: false,
+        },
+    );
     assert!(r.is_ok());
     assert!(s.pool.is_empty());
     assert!(s.tapped.is_empty());
@@ -1674,6 +1686,7 @@ fn node_waterbend() {
         &empty,
         &CostAST::Waterbend {
             mana: mana("{1}{U}"),
+            creatures_only: false,
         },
     );
     let mut blue = Fake::new();
@@ -1682,15 +1695,28 @@ fn node_waterbend() {
         &blue,
         &CostAST::Waterbend {
             mana: mana("{2}{U}"),
+            creatures_only: false,
         },
     );
     assert!(r.is_ok());
     assert!(s.pool.is_empty());
     assert_eq!(s.tapped, set(&[11, 12]));
     // Too few tappers.
-    assert_unpayable(&empty, &CostAST::Waterbend { mana: mana("{4}") });
+    assert_unpayable(
+        &empty,
+        &CostAST::Waterbend {
+            mana: mana("{4}"),
+            creatures_only: false,
+        },
+    );
     // A variable cost can't be converted.
-    assert_unpayable(&empty, &CostAST::Waterbend { mana: mana("{X}") });
+    assert_unpayable(
+        &empty,
+        &CostAST::Waterbend {
+            mana: mana("{X}"),
+            creatures_only: false,
+        },
+    );
 }
 
 /// REQ-DSL-007, CR 606.4, 606.6: LOYALTY +d, -d with exactly d counters, -d with d-1.
@@ -1906,7 +1932,10 @@ fn own_symbol_keeps_the_source_from_tap_picks() {
         selector: creature_sel(),
         count: lit(1),
     };
-    let bend = || CostAST::Waterbend { mana: mana("{1}") };
+    let bend = || CostAST::Waterbend {
+        mana: mana("{1}"),
+        creatures_only: false,
+    };
     let mut fake = alone();
     for pick in [tap_one(), bend()] {
         assert_unpayable(&fake, &composite(vec![pick.clone(), CostAST::TapSource]));
@@ -2233,7 +2262,10 @@ fn own_symbols_of_another_payer() {
     let mut fake = alone();
     fake.tracks = true;
     fake.symbols = Some(OwnSymbols::of(o(SOURCE), &[CostAST::TapSource]));
-    let bend = CostAST::Waterbend { mana: mana("{1}") };
+    let bend = CostAST::Waterbend {
+        mana: mana("{1}"),
+        creatures_only: false,
+    };
     let by = |fake: &Fake, payer, node: &CostAST| {
         let mut s = fake.clone();
         let r = pay_cost_node(&mut s, p(1), o(payer), node);
@@ -2850,7 +2882,10 @@ fn property_rollback_restores_hash() {
         CostAST::CollectEvidence { n: lit(5) },
         CostAST::Loyalty { delta: lit(-2) },
         CostAST::Loyalty { delta: lit(1) },
-        CostAST::Waterbend { mana: mana("{2}") },
+        CostAST::Waterbend {
+            mana: mana("{2}"),
+            creatures_only: false,
+        },
     ];
     let mut rng = Pcg64Dxsm::from_u64_seed(56);
     let mut rollbacks = 0;
@@ -2936,7 +2971,10 @@ fn composite_picks_leave_later_parts_their_objects() {
         selector: creature_sel(),
         count: lit(2),
     };
-    let bend = |text| CostAST::Waterbend { mana: mana(text) };
+    let bend = |text| CostAST::Waterbend {
+        mana: mana(text),
+        creatures_only: false,
+    };
     let evidence = CostAST::CollectEvidence { n: lit(3) };
     let graveyard = "Exile { zone: Graveyard }";
     for (costs, log) in [
@@ -3159,7 +3197,10 @@ fn req_cast_001_loyalty_counts_in_a_search() {
 /// which share the pool and the permanents.
 #[test]
 fn req_cast_001_a_pool_for_two_waterbend_items() {
-    let bend = CostAST::Waterbend { mana: mana("{2}") };
+    let bend = CostAST::Waterbend {
+        mana: mana("{2}"),
+        creatures_only: false,
+    };
     let life = CostAST::PayLife { amount: lit(50) };
     let mut fake = Fake::new();
     let pays = |fake: &Fake, items: &[&CostAST]| fake.pool_pays_items(p(1), o(SOURCE), items);

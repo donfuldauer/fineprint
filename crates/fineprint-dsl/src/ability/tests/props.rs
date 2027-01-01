@@ -227,6 +227,7 @@ fn gen_cost(rng: &mut Pcg64Dxsm, depth: u32) -> CostAST {
         14 => CostAST::Forage,
         15 => CostAST::Waterbend {
             mana: gen_mana(rng),
+            creatures_only: false,
         },
         16 => CostAST::Loyalty { delta: v(rng) },
         17 => CostAST::Blight { amount: v(rng) },

@@ -74,7 +74,7 @@ pub(in crate::api::host) fn own_mana_fault(rule: &RuleModification) -> Option<St
 /// CR 107.4. How many symbols of `costs` have the color, hybrid ones included.
 fn symbols_with(costs: &[CostAST], color: Color) -> i64 {
     let of = |cost: &CostAST| match cost {
-        CostAST::PayMana { mana } | CostAST::Waterbend { mana } => mana
+        CostAST::PayMana { mana } | CostAST::Waterbend { mana, .. } => mana
             .symbols()
             .iter()
             .filter(|s| match s {
@@ -109,6 +109,92 @@ fn times(cost: &CostAST, n: i64) -> Option<CostAST> {
     };
     *one = one.saturating_mul(n);
     Some(out)
+}
+
+/// Whether a symbol is mana of one of `colors`.
+fn is_of(symbol: ManaSymbol, colors: &[Color]) -> bool {
+    match symbol {
+        ManaSymbol::Colored(c) => colors.contains(&c),
+        ManaSymbol::Hybrid(a, b) => colors.contains(&a) || colors.contains(&b),
+        _ => false,
+    }
+}
+
+/// `a` with 2 life in its cost instead of one or more of the symbols of `colors`.
+fn ways_with_life(
+    a: &fineprint_dsl::ability::ActivatedAbilityAST,
+    colors: &[Color],
+) -> Vec<fineprint_dsl::ability::ActivatedAbilityAST> {
+    let Some((at, mana)) = a.cost.iter().enumerate().find_map(|(at, item)| match item {
+        CostAST::PayMana { mana } => Some((at, mana.symbols())),
+        _ => None,
+    }) else {
+        return vec![];
+    };
+    let number = mana.iter().filter(|s| is_of(**s, colors)).count();
+    (1..=number)
+        .filter_map(|n| {
+            let mut left = n;
+            let mut rest = mana.to_vec();
+            rest.retain(|s| {
+                let taken = left > 0 && is_of(*s, colors);
+                left -= usize::from(taken);
+                !taken
+            });
+            let life = i64::try_from(n).ok()?.checked_mul(2)?;
+            let mut way = a.clone();
+            way.base.ability_id = format!("{}.life{n}", a.base.ability_id);
+            if rest.is_empty() {
+                way.cost.remove(at);
+            } else {
+                way.cost[at] = CostAST::PayMana {
+                    mana: ManaCostDSL::new(rest).ok()?,
+                };
+            }
+            way.cost.push(CostAST::PayLife {
+                amount: fineprint_dsl::expr::ValueExpressionAST::Literal(life),
+            });
+            Some(way)
+        })
+        .collect()
+}
+
+/// Takes the symbols of `colors` out of the increases that are the same for every announcement.
+fn take_for_life(stages: &mut CostStages, colors: &[Color]) -> Vec<CostAST> {
+    let mut taken = vec![];
+    for entry in &mut stages.increases {
+        let params = &entry.modification.params;
+        let varies = [
+            "times",
+            "perTarget",
+            "perTargetBeyondFirst",
+            "ifTargetMatches",
+            "ifAdditional",
+        ];
+        if varies.iter().any(|key| params.contains_key(*key)) {
+            continue;
+        }
+        for item in entry.modification.cost.iter_mut().flatten() {
+            let CostAST::PayMana { mana } = item else {
+                continue;
+            };
+            let (own, rest): (Vec<_>, Vec<_>) =
+                mana.symbols().iter().partition(|s| is_of(**s, colors));
+            if own.is_empty() {
+                continue;
+            }
+            let rest = if rest.is_empty() {
+                vec![ManaSymbol::Generic(0)]
+            } else {
+                rest
+            };
+            if let (Ok(own), Ok(rest)) = (ManaCostDSL::new(own), ManaCostDSL::new(rest)) {
+                taken.push(CostAST::PayMana { mana: own });
+                *mana = rest;
+            }
+        }
+    }
+    taken
 }
 
 impl World {
@@ -379,6 +465,52 @@ impl World {
             .collect()
     }
 
+    /// CR 119.4, 605.3a. Adds the ways to activate the mana abilities `listed` of `id` for which
+    /// some of the mana is paid with life. Each is an ability of its own beside the plain one.
+    pub(in crate::api::host) fn add_payments_with_life(
+        &self,
+        id: ObjectId,
+        listed: &mut Vec<fineprint_dsl::ability::ActivatedAbilityAST>,
+    ) {
+        if !listed.iter().any(|a| a.base.is_mana_ability == Some(true)) {
+            return;
+        }
+        let colors = self.live_controller(id).map(|p| self.colors_for_life(p));
+        let Some(colors) = colors.filter(|colors| !colors.is_empty()) else {
+            return;
+        };
+        let more: Vec<_> = listed
+            .iter()
+            .filter(|a| a.base.is_mana_ability == Some(true) && a.limits.is_none())
+            .flat_map(|a| ways_with_life(a, &colors))
+            .collect();
+        listed.extend(more);
+    }
+
+    /// CR 601.2f. The mana that increases make `req` cost more and that its player can pay with life
+    /// each: those increases that don't depend on targets, choices or a number.
+    pub(in crate::api::host) fn increases_for_life(&self, req: &CastRequest) -> Vec<CostAST> {
+        let colors = self.colors_for_life(req.caster);
+        if colors.is_empty() {
+            return vec![];
+        }
+        let mut stages = self.priced_stages(req, req.object);
+        take_for_life(&mut stages, &colors)
+    }
+
+    /// Takes from `stages` what [`World::increases_for_life`] lists.
+    pub(in crate::api::host) fn without_life_increases(
+        &self,
+        p: PlayerId,
+        mut stages: CostStages,
+    ) -> CostStages {
+        let colors = self.colors_for_life(p);
+        if !colors.is_empty() {
+            take_for_life(&mut stages, &colors);
+        }
+        stages
+    }
+
     /// `nodes` with every symbol that `p` can pay with life written as one that says so.
     pub(in crate::api::host) fn payable_with_life(
         &self,
@@ -393,7 +525,7 @@ impl World {
             for node in nodes {
                 match node {
                     CostAST::Composite { costs } => change(costs, colors),
-                    CostAST::PayMana { mana } | CostAST::Waterbend { mana } => {
+                    CostAST::PayMana { mana } | CostAST::Waterbend { mana, .. } => {
                         let symbols = mana.symbols().iter().map(|s| match s {
                             ManaSymbol::Colored(c) if colors.contains(c) => {
                                 ManaSymbol::LifePaid(*c)

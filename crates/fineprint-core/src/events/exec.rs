@@ -495,6 +495,7 @@ impl EventContext<'_> {
         copies: &[(usize, ObjectId)],
     ) -> Result<Vec<ExecutedEvent>, EventError> {
         let mut executed = Vec::new();
+        self.events.begin_losses();
         for (index, instance) in batch.events().iter().enumerate() {
             let mut unattached = Vec::new();
             let excess = self.excess(instance.event(), &executed);
@@ -509,8 +510,16 @@ impl EventContext<'_> {
                         self.enter_as_copy(outcome, *copied)?;
                     }
                 }
+                let mut instance = instance.clone();
+                if let (Outcome::LifeBecame { delta }, GameEvent::LifeChange { player, .. }) =
+                    (outcome, instance.event())
+                {
+                    let player = *player;
+                    instance = instance.with_event(GameEvent::LifeChange { player, delta });
+                    outcome = Outcome::Applied;
+                }
                 executed.push(ExecutedEvent {
-                    instance: instance.clone(),
+                    instance,
                     outcome,
                     lki_captured,
                     unattached,
@@ -922,8 +931,12 @@ impl EventContext<'_> {
                     {
                         lost = life.saturating_sub(floor);
                     }
-                    if self.life_change(p, lost.saturating_neg())?.is_none() {
+                    let changed = self.life_change(p, lost.saturating_neg())?;
+                    if changed.is_none() {
                         outcome = Outcome::DamageWithoutLifeLoss;
+                    } else if let Some(Outcome::LifeBecame { delta }) = changed {
+                        let lost = delta.saturating_neg();
+                        outcome = Outcome::DamageWithLifeLoss { lost };
                     } else if lost != amount {
                         outcome = Outcome::DamageWithLifeLoss { lost };
                     }
@@ -993,6 +1006,26 @@ impl EventContext<'_> {
             // CR 119.9, CR 119.10
             return Ok(None);
         }
+        let mut outcome = Outcome::Applied;
+        let mut delta = delta;
+        if delta < 0 {
+            // The losses of a batch are one: nothing more is lost once the total was replaced.
+            if self.events.life_kept(player) {
+                return Ok(None);
+            }
+            let life = self.game.player(player).map_or(0, |seat| seat.life());
+            if life.saturating_add(delta) <= 0
+                && let Some(becomes) = self.provider.life_instead(player)
+            {
+                self.events.keep_life(player);
+                delta = becomes.saturating_sub(life);
+                // CR 119.5, 119.7. It changes by gaining or losing life.
+                if delta == 0 || self.provider.prohibits_life_change(player, delta) {
+                    return Ok(None);
+                }
+                outcome = Outcome::LifeBecame { delta };
+            }
+        }
         self.adjust_life(player, delta)?;
         let turn = self.turn();
         let history = self.events.history_mut();
@@ -1002,7 +1035,7 @@ impl EventContext<'_> {
             // `delta` is negative; `i64::MIN` saturates to `i64::MAX`.
             history.add(turn, HistoryStat::LifeLost, player, delta.saturating_neg());
         }
-        Ok(Some(Outcome::Applied))
+        Ok(Some(outcome))
     }
 
     /// The counters of `kind` on `target` now (`target` must exist).

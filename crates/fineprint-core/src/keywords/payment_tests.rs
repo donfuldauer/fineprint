@@ -603,6 +603,7 @@ fn mixed_payments_with_several_methods() {
 fn waterbend_limited_to_its_portion() {
     let item = CostAST::Waterbend {
         mana: ManaCostDSL::parse("{6}").expect("mana"),
+        creatures_only: false,
     };
     let portion = waterbend_portion(&item).expect("waterbend");
     assert_eq!(
@@ -662,13 +663,15 @@ fn waterbend_limited_to_its_portion() {
     // A waterbend cost that needs a choice this helper can't make.
     assert_eq!(
         waterbend_portion(&CostAST::Waterbend {
-            mana: ManaCostDSL::parse("{X}").expect("mana")
+            mana: ManaCostDSL::parse("{X}").expect("mana"),
+            creatures_only: false,
         }),
         None
     );
     assert_eq!(
         waterbend_portion(&CostAST::Waterbend {
-            mana: ManaCostDSL::parse("{0}").expect("mana")
+            mana: ManaCostDSL::parse("{0}").expect("mana"),
+            creatures_only: false,
         }),
         Some(ManaComponent::default())
     );
