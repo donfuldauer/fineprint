@@ -292,7 +292,7 @@ impl World {
         Ok(())
     }
 
-    /// CR 601.2b, 700.2e. Who chooses the modes of the spell `id`. An opponent that does is picked
+    /// CR 601.2b, 700.2. Who chooses the modes of the spell `id`. An opponent that does is picked
     /// by the caster and kept as `chosenPlayer`.
     pub(super) fn pick_mode_chooser(
         &mut self,

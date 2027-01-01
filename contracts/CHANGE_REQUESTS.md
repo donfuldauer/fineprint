@@ -6647,3 +6647,13 @@ Requested by: bindings (REQ-BND-001, REQ-FMT-001)   Kind: additive   Status: ope
 Change:
 - **Engine API:** `getCardCatalog()` lists the printed cards of the loaded database. `formats` names the formats, and `cards` gives each card id one letter for each of them and one for how much of the card is read.
 - **Reason:** a client can hide cards that a format does not allow, and can mark cards with unread lines, before it starts a match. Nothing else changes: deck validation and the ban list that a client may supply stay as they are.
+
+## CR-409 — Shapes for the last single cards
+Requested by: ingest and api host (REQ-DSL-003, REQ-DSL-007, REQ-FMT-002)   Kind: additive   Status: open
+Change:
+- **Events:** TRIGGERED `causedByEntry`; TARGETS_CHOSEN with `changedBy`; DRAWN `cyclingOf`; CAST `assisted` with `helper`; PLAYER_LOST `controlled`; LIFE_LOST `reducesToZero` with `lifeBecomes`; MODIFY_EVENT `exchangeText`; a static ability can give an ENTERS replacement about other objects.
+- **Costs and mana:** WATERBEND `creaturesOnly`; `manaCostOf` `$costExiled`; `$declared` in costs to attack or block; PAY_LIFE_FOR_COLOR for mana abilities and increases; SPEND_AS `oneSpell`; payment method `assist`.
+- **Rules:** ZONE_RULE OUTLASTS_SOURCE, DECK_SIZE, LEADER_COLOR, COLOR_WORDS; DECK_IDENTITY `oneColor`; CHOOSE_AT_CAST `OPPONENT_MODES`; BLOCK_REQUIREMENT `randomPiles`; `source_player` of a resolved TARGETING_RULE; layer 3 ADD_CARD_NAMES; ACTIVATED on the STACK for any player.
+- **Effects and values:** COPY_ENTRY `untilFaceDown`; `grants` of `native.permanent.become_copy`; FOLLOW_MOVE with `native.copy.cast_copy_of_card`; `native.spell.counter_if_destroys`, `native.spell.delay`, `native.spell.put_back`; ATTR IS_TYPE; BOUND players fixed in given abilities.
+- **Decks:** `DeckSubmission.leaderColors` is optional; without it the submission keeps its form.
+- **Reason:** the last card lines that no reader and no written definition could express. Definitions without these shapes keep their form and hash.

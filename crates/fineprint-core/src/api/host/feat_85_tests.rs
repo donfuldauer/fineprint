@@ -346,7 +346,7 @@ fn req_dsl_013_player_protected_from_a_player() {
     assert_eq!(life(&w, P1), start - 1);
 }
 
-/// REQ-CAST-001. CR 601.2b, 700.2e. An opponent chooses the mode of a spell, whose targets that
+/// REQ-CAST-001. CR 601.2b, 700.2. An opponent chooses the mode of a spell, whose targets that
 /// opponent controls.
 #[test]
 fn req_cast_001_an_opponent_chooses_the_mode() {

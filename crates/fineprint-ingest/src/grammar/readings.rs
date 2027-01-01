@@ -46,7 +46,7 @@ pub struct Readings {
 /// before the grammar.
 type Entry = (Key, Reading, usize, bool);
 
-/// Whether a printed line consists of reminder text only (CR 207.2).
+/// Whether a printed line consists of reminder text only (CR 207.2a).
 pub(crate) fn only_reminder(line: &str) -> bool {
     line.strip_prefix('(')
         .and_then(|rest| rest.strip_suffix(')'))

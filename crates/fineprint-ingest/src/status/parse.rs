@@ -217,7 +217,7 @@ pub(super) fn candidate(
         }
         let mut left_out = 0;
         for (a, (line, output)) in text.abilities.iter().zip(&parsed.abilities[i]).enumerate() {
-            // CR 207.2. Reminder text is no part of the definition's text, also over several lines.
+            // CR 207.2a. Reminder text is no part of the definition's text, also over several lines.
             if output.reads_reminder(line) {
                 left_out += token_count(line)?;
                 continue;

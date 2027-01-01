@@ -218,7 +218,7 @@ fn zone_rule(action: &str, member: &str, value: Value) -> Value {
     json!({"type":"RULE","kind":"ZONE_RULE","action":action,(member):value})
 }
 
-/// REQ-FMT-002. CR 903.5. A leader without a maximum size for its deck.
+/// REQ-FMT-002. CR 903. A leader without a maximum size for its deck.
 #[test]
 fn req_fmt_002_no_maximum_deck_size() {
     let law = zone_rule("DECK_SIZE", "max", json!("ANY"));

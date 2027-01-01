@@ -181,7 +181,7 @@ fn a_reading_covers_the_lines_after_it() {
     }
 }
 
-/// REQ-ING-007. CR 207.2. A reading without abilities stands for reminder text that is broken over
+/// REQ-ING-007. CR 207.2a. A reading without abilities stands for reminder text that is broken over
 /// two lines, and for nothing else.
 #[test]
 fn a_reading_leaves_out_broken_reminder_text() {

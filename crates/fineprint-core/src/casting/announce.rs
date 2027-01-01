@@ -342,7 +342,7 @@ pub trait CastState: Transactional {
         None
     }
 
-    /// Who chooses the modes: the caster, unless the spell lets an opponent do it (CR 700.2e). That
+    /// Who chooses the modes: the caster, unless the spell lets an opponent do it (CR 700.2). That
     /// opponent is picked now.
     fn mode_chooser(
         &mut self,
