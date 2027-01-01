@@ -70,7 +70,9 @@ impl World {
             CastKind::Spell { .. } => None,
         };
         let modes = mode_ids(script.modes.as_ref(), &proposal.modes);
-        let slots = script.select(&proposal.modes).slots;
+        let mut script = script.select(&proposal.modes);
+        self.splice_onto(&mut script, req, &proposal.costs, Some(id));
+        let slots = script.slots;
         let targets = slots.iter().zip(&proposal.targets);
         let targets = targets.flat_map(|(s, all)| all.iter().map(|&target| (s.slot, target)));
         self.keep_announcement(id, ability, modes, targets.collect());

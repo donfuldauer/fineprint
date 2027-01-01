@@ -1904,6 +1904,10 @@ impl World {
                             .push(format!("{verb} one (reduce by {{{discount}}})"));
                     } else if paired && let Some(mana) = kicker_fee(&r) {
                         spec.additional_costs.push(format!("{name} {mana}"));
+                    } else if let Some(card) = r.params.get(super::splice::CARD_NAME) {
+                        let fee = printed_payment_label(r.cost.as_deref().unwrap_or_default());
+                        let card = card.as_str().unwrap_or_default();
+                        spec.additional_costs.push(format!("Splice {card} ({fee})"));
                     } else if cost_choices::one_of(&r).is_some() {
                         spec.additional_costs
                             .push(printed_payment_label(r.cost.as_deref().unwrap_or_default()));

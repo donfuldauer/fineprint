@@ -116,6 +116,7 @@ pub(crate) mod smoke;
 mod special_natives;
 mod specials;
 mod spell_keywords;
+mod splice;
 mod stack;
 mod state;
 mod stickers;
@@ -2770,6 +2771,8 @@ mod limited_uses_tests;
 mod rules_turn_tests;
 #[cfg(test)]
 mod short_forms_tests;
+#[cfg(test)]
+mod splice_tests;
 #[cfg(test)]
 mod undefined_x_tests;
 #[cfg(test)]
