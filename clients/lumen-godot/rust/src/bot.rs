@@ -32,13 +32,23 @@ impl Difficulty {
     }
 }
 
+/// The numbers in the definition of a card.
+#[derive(Clone, Copy, Default)]
+struct Amounts {
+    damage: f64,
+    toughness: f64,
+    power: f64,
+}
+
 /// What the definition of a card says it does.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Intent {
     ops: BTreeSet<String>,
     damage: f64,
     toughness: f64,
     power: f64,
+    /// What each point of an announced X adds to the three numbers.
+    per_x: Amounts,
 }
 
 impl Intent {
@@ -52,20 +62,125 @@ impl Intent {
         match v {
             Value::Array(items) => items.iter().for_each(|x| self.read(x, depth + 1)),
             Value::Object(map) => {
-                let literal = |key: &str| number(&v[key]["LITERAL"]);
+                // Continuous effects may state a number without the wrapping.
+                let literal = |key: &str| {
+                    v[key]
+                        .as_f64()
+                        .unwrap_or_else(|| number(&v[key]["LITERAL"]))
+                };
                 if let Some(op) = v["op"].as_str() {
                     self.ops.insert(op.to_owned());
                     if op == "DEAL_DAMAGE" {
                         self.damage = self.damage.max(literal("amount"));
+                        self.per_x.damage = self.per_x.damage.max(share_of_x(&v["amount"]));
                     } else if op == "MODIFY_PT" {
                         self.power += literal("power");
                         self.toughness += literal("toughness");
+                        self.per_x.power += share_of_x(&v["power"]);
+                        self.per_x.toughness += share_of_x(&v["toughness"]);
                     }
                 }
                 map.values().for_each(|x| self.read(x, depth + 1));
             }
             _ => {}
         }
+    }
+    /// The same with a known X.
+    fn with_x(&self, x: f64) -> Self {
+        Self {
+            ops: self.ops.clone(),
+            damage: self.damage.max(self.per_x.damage * x),
+            toughness: self.toughness + self.per_x.toughness * x,
+            power: self.power + self.per_x.power * x,
+            per_x: self.per_x,
+        }
+    }
+}
+
+/// The mana of a cost with this X. A symbol with a choice counts as one mana of any kind.
+fn mana_for(cost: &str, x: u64) -> Value {
+    let mut out = BTreeMap::<&str, u64>::new();
+    let mut rest = cost;
+    while let Some((_, after)) = rest.split_once('{') {
+        let Some((symbol, after)) = after.split_once('}') else {
+            break;
+        };
+        rest = after;
+        let (key, amount) = match symbol {
+            "W" => ("white", 1),
+            "U" => ("blue", 1),
+            "B" => ("black", 1),
+            "R" => ("red", 1),
+            "G" => ("green", 1),
+            "C" => ("colorless", 1),
+            "S" => ("snow", 1),
+            "X" => ("generic", x),
+            n if (1..=6).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()) => {
+                ("generic", n.parse().unwrap_or(1))
+            }
+            _ => ("generic", 1),
+        };
+        if amount > 0 {
+            *out.entry(key).or_default() += amount;
+        }
+    }
+    json!(out)
+}
+
+/// The greatest X, at most `most`, with which this many mana pay the cost. Colors don't matter here.
+fn affordable(cost: &str, mana: f64, most: f64) -> f64 {
+    let fixed = mana_for(cost, 0);
+    let fixed = sum(fixed
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(_, n)| number(n)));
+    let times = cost.matches("{X}").count() as f64;
+    ((mana - fixed) / times).floor().min(most).max(0.0)
+}
+
+/// No computer player looks for a greater X.
+const MOST_X: f64 = 40.0;
+
+/// How much of X an amount is: 1 for X, 2 for twice X, -1 for minus X, 0 for anything else.
+fn share_of_x(v: &Value) -> f64 {
+    if v == "X" {
+        return 1.0;
+    }
+    let math = &v["MATH"];
+    if math["op"] != "MUL" {
+        return 0.0;
+    }
+    let (factor, other) = if math["lhs"] == "X" {
+        (&math["rhs"], &math["lhs"])
+    } else {
+        (&math["lhs"], &math["rhs"])
+    };
+    if other == "X" {
+        number(&factor["LITERAL"])
+    } else {
+        0.0
+    }
+}
+
+/// The mana part of the cost of an activated ability, as its definition states it.
+fn find_cost(v: &Value, id: &str, depth: u32, mana: &mut String) {
+    if depth > 24 {
+        return;
+    }
+    match v {
+        Value::Array(items) => items.iter().for_each(|x| find_cost(x, id, depth + 1, mana)),
+        Value::Object(map) => {
+            if v["abilityId"] == id && v["cost"].is_array() {
+                *mana = list(&v["cost"])
+                    .iter()
+                    .filter_map(|c| c["mana"].as_str())
+                    .collect();
+                return;
+            }
+            map.values().for_each(|x| find_cost(x, id, depth + 1, mana));
+        }
+        _ => {}
     }
 }
 
@@ -96,6 +211,9 @@ impl<'a> Card<'a> {
     }
     fn mana_value(self) -> f64 {
         number(&self.face()["manaValue"])
+    }
+    fn mana_cost(self) -> &'a str {
+        self.face()["manaCost"].as_str().unwrap_or_default()
     }
     fn power(self) -> f64 {
         number(&self.face()["power"]).max(0.0)
@@ -251,6 +369,17 @@ pub struct Bot {
     intents: BTreeMap<String, Rc<Intent>>,
     window: String,
     tried: BTreeSet<String>,
+    session: u64,
+    playing: Option<Playing>,
+}
+
+/// What a player is casting or activating. The view doesn't show it before it is paid for, so
+/// the first question about it tells the `source` that the later ones name.
+struct Playing {
+    object: Value,
+    ability: Option<String>,
+    source: Value,
+    x: f64,
 }
 
 impl Bot {
@@ -262,6 +391,8 @@ impl Bot {
             intents: BTreeMap::new(),
             window: String::new(),
             tried: BTreeSet::new(),
+            session: 0,
+            playing: None,
         }
     }
 
@@ -291,6 +422,85 @@ impl Bot {
         found
     }
 
+    /// Ways to make this mana, or none.
+    fn plans(&self, engine: &mut Engine, cost: &Value) -> Vec<Value> {
+        match engine.call("previewAutoTap", json!([self.session, self.seat, cost])) {
+            Ok(Value::Array(plans)) => plans,
+            _ => Vec::new(),
+        }
+    }
+
+    /// The most that X should be, so that a spell doesn't kill its own caster.
+    fn sensible(&self, engine: &mut Engine, it: &Intent, card: Option<Card>, table: &Table) -> f64 {
+        let mut most = MOST_X;
+        if it.has("LOSE_LIFE")
+            || (it.per_x.damage > 0.0 && card.is_some_and(|c| is_global(engine, c)))
+        {
+            most = most.min(table.life - 1.0);
+        }
+        if it.has("DRAW") {
+            let me = list(&table.view["players"])
+                .iter()
+                .find(|p| p["playerId"] == table.me);
+            let left = me.and_then(|p| p["libraryCount"].as_f64());
+            most = most.min(left.unwrap_or(MOST_X) - 1.0);
+        }
+        most.max(0.0)
+    }
+
+    /// The mana part of the cost of an activated ability. Empty when its definition is unknown.
+    fn ability_cost(engine: &mut Engine, card: Option<Card>, id: &str) -> String {
+        let mut mana = String::new();
+        let card = card.and_then(Card::definition).unwrap_or_default();
+        if let Ok(definition) = engine.call("getCardDefinition", json!([card])) {
+            find_cost(&definition, id, 0, &mut mana);
+        }
+        mana
+    }
+
+    /// The costs with as much X as the mana pays. Nothing without an X in the mana cost.
+    fn costs(&mut self, engine: &mut Engine, q: &Value, table: &Table) -> Vec<Value> {
+        let (range, plain) = (
+            list(&q["payload"]["xRange"]),
+            &q["defaultOnTimeout"]["configureCosts"],
+        );
+        let Some(playing) = &self.playing else {
+            return Vec::new();
+        };
+        if range.len() != 2
+            || !plain.is_object()
+            || !plain["alternative"].is_null()
+            || playing.source != q["reason"]["source"]
+        {
+            return Vec::new();
+        }
+        // The engine offers more than the mana may pay, and an X that costs no mana as well.
+        let card = table.card(&playing.object);
+        let cost = match &playing.ability {
+            Some(id) => Self::ability_cost(engine, card, id),
+            None => card.map_or("", Card::mana_cost).to_owned(),
+        };
+        if !cost.contains("{X}") {
+            return Vec::new();
+        }
+        let it = self.intent(engine, card);
+        let most = number(&range[1]).min(self.sensible(engine, &it, card, table));
+        let mut x = affordable(&cost, number(&range[1]), most) as u64;
+        // At 1 without a plan, the payment fails and the spell goes back to the hand.
+        while x > 1 && self.plans(engine, &mana_for(&cost, x)).is_empty() {
+            x -= 1;
+        }
+        let x = x
+            .max(most.min(1.0) as u64)
+            .max(range[0].as_u64().unwrap_or(0));
+        if let Some(playing) = &mut self.playing {
+            playing.x = x as f64;
+        }
+        let mut answer = plain.clone();
+        answer["x"] = json!(x);
+        vec![json!({ "configureCosts": answer })]
+    }
+
     /// Proposals in order of preference. The engine validates each one.
     pub fn answers(
         &mut self,
@@ -299,6 +509,7 @@ impl Bot {
         q: &Value,
     ) -> Result<Vec<Value>, String> {
         let view = engine.call("getPlayerView", json!([session, self.seat]))?;
+        self.session = session;
         let mut out = self.think(engine, q, &Table::new(&view, self.seat));
         out.push(q["defaultOnTimeout"].clone());
         out.retain(|a| !a.is_null());
@@ -307,6 +518,12 @@ impl Bot {
 
     fn think(&mut self, engine: &mut Engine, q: &Value, table: &Table) -> Vec<Value> {
         let p = &q["payload"];
+        if let Some(playing) = &mut self.playing
+            && playing.source.is_null()
+            && q["choiceType"] != "PRIORITY_ACTION"
+        {
+            playing.source = q["reason"]["source"].clone();
+        }
         match q["choiceType"].as_str().unwrap_or_default() {
             "MULLIGAN_DECISION" => vec![mulligan(p, table)],
             "PRIORITY_ACTION" => self.priority(engine, p, table),
@@ -320,6 +537,7 @@ impl Bot {
                     .collect();
                 vec![json!({ "selectTargets": { "targets": targets } })]
             }
+            "CHOOSE_COSTS_AND_X" => self.costs(engine, q, table),
             "PAY_MANA_AND_COSTS" => {
                 let cancel = if p["cancellable"] == true {
                     json!("cancelAndRollback")
@@ -334,7 +552,17 @@ impl Bot {
                 if p["autoPay"] == true {
                     vec![pay(true, &json!([]))]
                 } else if !list(&p["manaAbilities"]).is_empty() {
-                    vec![pay(false, &p["manaAbilities"]), cancel]
+                    // Only the mana that is needed, else everything there is.
+                    let cost = mana_for(p["lockedTotal"].as_str().unwrap_or_default(), 0);
+                    let plans = self.plans(engine, &cost);
+                    let taps = plans.iter().map(|s| list(&s["activations"]));
+                    let plan = taps.into_iter().find(|taps| !taps.is_empty()).map(|taps| {
+                        let taps = taps.iter().map(|t| json!([t["source"], t["abilityId"]]));
+                        pay(false, &taps.collect())
+                    });
+                    plan.into_iter()
+                        .chain([pay(false, &p["manaAbilities"]), cancel])
+                        .collect()
                 } else if p["optional"] == true {
                     vec![json!("declineOptionalPayment"), cancel]
                 } else {
@@ -388,6 +616,10 @@ impl Bot {
             self.tried.clear();
         }
         let top = table.top();
+        self.playing = None;
+        // Mana of other permanents only makes X greater when it is announced.
+        let lands = table.mine.iter().filter(|c| c.is("LAND") && !c.tapped());
+        let ready = lands.count() as f64;
         let has_creature = table.mine.iter().any(|c| c.is("CREATURE"));
         let mut answers: Vec<(f64, &Value, String)> = Vec::new();
         for action in list(&p["actions"]) {
@@ -401,9 +633,19 @@ impl Bot {
                     continue;
                 };
                 let cost = card.mana_value();
-                let it = self.intent(engine, Some(card));
+                let mut it = self.intent(engine, Some(card));
                 if self.slips(0.18) {
                     continue;
+                }
+                let tag = format!("cast{}", cast["object"]);
+                if card.mana_cost().contains("{X}") && !self.tried.contains(&tag) {
+                    // With an X of 0 it would be wasted.
+                    let most = self.sensible(engine, &it, Some(card), table);
+                    let x = affordable(card.mana_cost(), ready, most);
+                    if x < 1.0 {
+                        continue;
+                    }
+                    it = Rc::new(it.with_x(x));
                 }
                 let score = if card.is("INSTANT") || card.is("SORCERY") {
                     self.spell(engine, &it, card, table)
@@ -419,7 +661,7 @@ impl Bot {
                         34.0 + cost
                     }
                 };
-                (score, format!("cast{}", cast["object"]))
+                (score, tag)
             } else if let Some(activate) = action.get("activate") {
                 let ability = &activate["ability_id"];
                 let Some(card) = table.card(&activate["object"]) else {
@@ -440,7 +682,15 @@ impl Bot {
                     continue;
                 }
                 let ability = ability.as_str().unwrap_or_default();
-                (12.0, format!("act{}{ability}", activate["object"]))
+                let tag = format!("act{}{ability}", activate["object"]);
+                let cost = Self::ability_cost(engine, Some(card), ability);
+                if cost.contains("{X}")
+                    && !self.tried.contains(&tag)
+                    && affordable(&cost, ready, 1.0) < 1.0
+                {
+                    continue;
+                }
+                (12.0, tag)
             } else if let Some(special) = action.get("specialAction") {
                 (4.0, format!("special{}", special["object"]))
             } else {
@@ -456,6 +706,13 @@ impl Bot {
             None => vec![pass],
             Some((_, action, tag)) => {
                 self.tried.insert(tag);
+                let played = action.get("activate").or(action.get("initiateCast"));
+                self.playing = played.map(|play| Playing {
+                    object: play["object"].clone(),
+                    ability: play["ability_id"].as_str().map(str::to_owned),
+                    source: Value::Null,
+                    x: 0.0,
+                });
                 vec![action.clone(), pass]
             }
         }
@@ -559,7 +816,11 @@ impl Bot {
         slot: &Value,
         table: &Table,
     ) -> Vec<Value> {
-        let it = self.intent(engine, table.card(&q["reason"]["source"]));
+        let source = &q["reason"]["source"];
+        let playing = self.playing.as_ref().filter(|p| p.source == *source);
+        let (object, x) = playing.map_or((source, 0.0), |p| (&p.object, p.x));
+        let card = table.card(object);
+        let it = self.intent(engine, card).with_x(x);
         let helps = (it.power > 0.0
             || it.toughness > 0.0
             || it.has("ATTACH")
@@ -944,4 +1205,47 @@ fn is_global(engine: &mut Engine, card: Card) -> bool {
             json!([card.definition().unwrap_or_default()]),
         )
         .is_ok_and(|definition| !definition.to_string().contains("\"targets\""))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn intent(definition: &Value) -> Intent {
+        let mut out = Intent::default();
+        out.read(definition, 0);
+        out
+    }
+
+    #[test]
+    fn an_x_counts_once_it_is_known() {
+        let twice = json!({ "MATH": { "op": "MUL", "lhs": { "LITERAL": 2 }, "rhs": "X" } });
+        let minus = json!({ "MATH": { "op": "MUL", "lhs": "X", "rhs": { "LITERAL": -1 } } });
+        let it = intent(&json!([
+            { "op": "DEAL_DAMAGE", "amount": twice },
+            { "op": "MODIFY_PT", "power": "X", "toughness": minus },
+        ]));
+        assert_eq!((it.damage, it.power, it.toughness), (0.0, 0.0, 0.0));
+        let it = it.with_x(3.0);
+        assert_eq!((it.damage, it.power, it.toughness), (6.0, 3.0, -3.0));
+    }
+
+    #[test]
+    fn plain_and_wrapped_numbers_are_read() {
+        let it = intent(&json!([
+            { "op": "MODIFY_PT", "power": 3, "toughness": { "LITERAL": -2 } },
+            { "op": "DEAL_DAMAGE", "amount": { "LITERAL": 4 } },
+        ]));
+        assert_eq!((it.damage, it.power, it.toughness), (4.0, 3.0, -2.0));
+    }
+
+    #[test]
+    fn x_takes_the_mana_that_the_rest_of_the_cost_leaves() {
+        assert_eq!(affordable("{X}{U}{R}", 4.0, MOST_X), 2.0);
+        assert_eq!(affordable("{X}{X}{2}{G}", 8.0, MOST_X), 2.0);
+        assert_eq!(affordable("{X}{U}{R}", 1.0, MOST_X), 0.0);
+        assert_eq!(affordable("{X}{R}", 9.0, 5.0), 5.0);
+        let cost = json!({ "generic": 3, "blue": 1, "red": 1 });
+        assert_eq!(mana_for("{X}{1}{U}{R}", 2), cost);
+    }
 }
