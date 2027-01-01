@@ -19,11 +19,14 @@ var chosen := false: set = _set_chosen
 
 var _picture: Texture2D
 var _ticket := 0
+## Width of the painted picture, in screen pixels.
+var _painted := 0
 var _pointer := Vector2.ZERO
 var _aim := Vector2.ZERO
 var _over := 0.0
 var _hovered := false
 var _crop := false
+var _zoom := 1.0
 var _name: Label
 
 func _init(card: CardFace = null, width := 0.0) -> void:
@@ -43,6 +46,7 @@ func show_face(card: CardFace) -> void:
 	_ticket += 1
 	var ticket := _ticket
 	accessibility_name = card.name if card else "Card"
+	_painted = 0
 	if not is_inside_tree(): return
 	if _name: _name.queue_free()
 	_name = null
@@ -52,8 +56,10 @@ func show_face(card: CardFace) -> void:
 	set_instance_shader_parameter(&"ready", 0.0 if card and _picture == null else 1.0)
 	queue_redraw()
 	if card == null or not UiKit.portrait.is_valid(): return
-	var width := maxf(card_width if card_width > 0 else size.x, 60.0)
-	var painted: Texture2D = await UiKit.portrait.call(card, ceili(width * clampf(UiKit.pixels(self), 1.0, 2.5)))
+	_painted = _wanted()
+	# Before the first layout nobody knows the size. It is painted as soon as the size is there.
+	if _painted == 0: return
+	var painted: Texture2D = await UiKit.portrait.call(card, _painted)
 	if ticket != _ticket or not is_inside_tree(): return
 	if painted == null: return _fail()
 	var fresh := _picture == null
@@ -63,11 +69,28 @@ func show_face(card: CardFace) -> void:
 		create_tween().tween_method(func(v: float) -> void: set_instance_shader_parameter(&"ready", v), 0.0, 1.0, 0.25)
 	else: set_instance_shader_parameter(&"ready", 1.0)
 
+## Width that makes the picture sharp, in screen pixels. A detail shows only a part of the card.
+func _wanted() -> int:
+	var width := card_width if card_width > 0 else size.x
+	return 0 if width <= 0 else ceili(clampf(width * _zoom * UiKit.pixels(self), 60.0, 1024.0))
+
+## Paints again when the card is shown larger than it was painted, once the size rests.
+func _sharpen() -> void:
+	if face == null or not is_inside_tree() or not UiKit.portrait.is_valid() or _wanted() <= _painted * 1.04: return
+	if _painted == 0:
+		show_face(face)
+		return
+	_ticket += 1
+	var ticket := _ticket
+	await get_tree().create_timer(0.12).timeout
+	if ticket == _ticket and is_inside_tree(): show_face(face)
+
 ## A square detail for lists: the art, without the frame of the card.
 func crop(square: Vector2, zoom := 1.22, top := 0.27) -> CardPicture:
 	custom_minimum_size = square
 	card_width = 0
 	_crop = true
+	_zoom = zoom
 	shadow = 0.0
 	set_instance_shader_parameter(&"region", Vector4((1.0 - 1.0 / zoom) * 0.5, top / (zoom * 1.4), 1.0 / zoom, square.y / square.x / (zoom * 1.4)))
 	return self
@@ -128,6 +151,7 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_RESIZED:
 		_fit()
 		set_instance_shader_parameter(&"size", size)
+		_sharpen()
 
 func _draw() -> void:
 	set_instance_shader_parameter(&"size", size)

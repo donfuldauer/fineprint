@@ -19,6 +19,7 @@ var _ids: Array[String] = []
 var _faces: Dictionary[String, CardFace] = {}
 var _first := true
 var _version := 0
+var _peek := CardPeek.new()
 
 func fill(ask: UiTypes.SideboardRequest) -> void:
 	_ask = ask
@@ -48,6 +49,11 @@ func fill(ask: UiTypes.SideboardRequest) -> void:
 	_draw_piles()
 
 func _ready() -> void:
+	add_child(_peek)
+	for i in 2:
+		var pile: Control = [%Piles.get_node(^"Main"), %Piles.get_node(^"Side")][i]
+		pile.set_drag_forwarding(Callable(), func(_at: Vector2, data: Variant) -> bool: return data is Dictionary and data.has("deck_card") and data.from == 1 - i,
+			func(_at: Vector2, data: Variant) -> void: _move.call_deferred(data.deck_card, 1 - i))
 	resized.connect(_fit)
 	_fit()
 
@@ -81,6 +87,7 @@ func _move(id: String, from: int) -> void:
 	_changed()
 
 func _draw_piles() -> void:
+	_peek.close()
 	for i in 2:
 		var rows: Control = [%MainRows, %SideRows][i]
 		var focus := get_viewport().gui_get_focus_owner() if is_inside_tree() else null
@@ -105,26 +112,23 @@ func _focus_again(rows: Control, label: String) -> void:
 
 func _row(id: String, n: int, pile: int) -> Control:
 	var face := _faces[id]
-	var row := HBoxContainer.new()
-	var name_button := UiButton.new().named("Inspect " + face.name)
-	name_button.text = face.name
-	name_button.clip_text = true
-	name_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	name_button.size_flags_horizontal = SIZE_EXPAND_FILL
-	name_button.pressed.connect(func() -> void: DetailSheet.show_card(get_parent(), face))
-	row.add_child(name_button)
 	# How many copies have changed places since the match began.
 	var by: int = _piles[0].get(id, 0) - _original.get(id, 0)
-	if (by > 0) == (pile == 0) and by != 0: row.add_child(UiKit.label("+%d" % absi(by), &"Warn"))
-	if face.cost: row.add_child(UiKit.rich(face.cost, &"Hint", 15, true))
-	var count := UiKit.label(str(n), &"Gold")
-	count.custom_minimum_size.x = 26
-	count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	row.add_child(count)
-	var move := UiButton.tool("right" if pile == 0 else "left", "Move one %s to the %s" % [face.name, "sideboard" if pile == 0 else "main deck"], _move.bind(id, pile), true)
+	var inspect := func() -> void: DetailSheet.show_card(get_parent(), face)
+	var row := DeckRow.new().fill(id, face, n, "Move one %s to the %s" % [face.name, "sideboard" if pile == 0 else "main deck"], func() -> void: _move.call_deferred(id, pile),
+		func() -> Array[UiButton]: return [UiButton.tool("search", "Inspect " + face.name, inspect, true)] as Array[UiButton], [], "+%d" % absi(by) if (by > 0) == (pile == 0) and by != 0 else "")
+	row.inspected.connect(inspect)
 	# A leader stays in the main deck.
-	move.disabled = pile == 0 and n <= (_ask.deck.get("commandZone", []) as Array).count(id)
-	row.add_child(move)
+	row.button.disabled = pile == 0 and n <= (_ask.deck.get("commandZone", []) as Array).count(id)
+	row.button.set_drag_forwarding(func(_at: Vector2) -> Variant:
+		if row.button.disabled: return null
+		var ghost := PanelContainer.new()
+		ghost.theme = UiKit.THEME
+		ghost.theme_type_variation = &"BuilderTag"
+		ghost.add_child(UiKit.label(DeckCatalog.front_name(face.name), &"Gold"))
+		row.set_drag_preview(ghost)
+		return {"deck_card": id, "from": pile}, Callable(), Callable())
+	_peek.watch(row, face)
 	return row
 
 ## await. The engine decides whether the deck is legal.

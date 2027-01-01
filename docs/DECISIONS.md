@@ -20736,6 +20736,14 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 
 **Alternatives:** a match object in the engine (a contract change with nothing to gain for one client on one device); sideboarding for computer players (they have no plan for it, and random swaps weaken their decks); matches for more than two seats (no agreed way to count).
 
+## Lumen deck builder — legality, drafts and unfinished decks
+
+**Decision:** Both Lumen clients read the legality of each card from the open database. A card that the database does not allow in the format is hidden from the search unless the player asks for it, and gives a warning in a deck. The warning does not stop the deck from being played. A deck with errors can be saved as unfinished, but not chosen for a match. Each database and format keeps one draft, which is saved after every change.
+
+**Rationale:** Legality in a database is as old as the database, so refusing a deck for it would be wrong at times, while the engine's own findings are certain. Losing an unfinished deck costs more than one more state in the list.
+
+**Alternatives:** pass the legality to the engine as its ban list (refuses decks on data that may be old); save only complete decks, as before (no way to stop halfway); several drafts (the decks page already holds unfinished decks).
+
 ## Lumen — questions during an unfinished resolution
 
 **Decision:** `choiceAdvice` returns `shown`: the cards that the unfinished resolution moved to a public zone, and hands that it revealed to the chooser, each with its zone. The player view itself still shows the state before the resolution.

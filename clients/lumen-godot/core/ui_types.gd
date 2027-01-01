@@ -43,6 +43,14 @@ class Settings extends Resource:
 	@export var picture_height := 0
 	## In pixels, 0 for the usual one.
 	@export var window_height := 0
+	## Of a card in the deck builder.
+	@export var builder_width := 176.0
+	## color, value, name or rarity.
+	@export var builder_sort := "color"
+	## Color buttons leave out cards with other colors.
+	@export var builder_only := true
+	## type or value.
+	@export var builder_grouping := "type"
 
 class DeckListing:
 	var local := false
@@ -51,7 +59,22 @@ class DeckListing:
 	var description := ""
 	var colors := PackedStringArray()
 	var hero := ""
+	## Card id of the picture on the front, for decks from the deck builder.
+	var cover := ""
+	## Saved before the engine accepts it, so it can't be played yet.
+	var unfinished := false
+	## Names a saved deck.
+	var key := ""
 	## As the engine takes it.
+	var deck := {}
+
+## Work in the deck builder that is not saved yet. There is one at most.
+class DeckDraft:
+	var format := ""
+	## `key` of the saved deck that it changes, or "".
+	var key := ""
+	var name := ""
+	var cover := ""
 	var deck := {}
 
 class FormatInfo:
@@ -60,6 +83,8 @@ class FormatInfo:
 	var blurb := ""
 	var min_players := 2
 	var max_players := 2
+	## Smallest main deck.
+	var size := 60
 
 class SeatSetup:
 	var human := false
@@ -95,6 +120,12 @@ class MenuState:
 	var inspect_deck: Callable
 	var import_list: Callable
 	var store_deck: Callable
+	## func() -> Dictionary. await it. Legality and status of every card, see LumenHost.card_catalog.
+	var card_table: Callable
+	## func() -> DeckDraft, or null.
+	var draft: Callable
+	## func(draft: DeckDraft). Null forgets it. Never fails: a draft that can't be kept is lost with the program.
+	var keep_draft: Callable
 	## func(ids: PackedStringArray) -> Dictionary. await it. By card id what the engine can't do yet, only
 	## for cards that it doesn't fully know.
 	var card_gaps: Callable

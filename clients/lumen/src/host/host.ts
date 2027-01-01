@@ -143,7 +143,7 @@ export class MatchHost implements HostApi {
       if (job.at.step !== "DONE") return this.progress(job.at);
       const [bad] = job.at.report?.rejected ?? [];
       if (bad) throw new Error(bad.cardDefId + ": " + bad.reason);
-      const formats = job.engine.getFormats().map((f) => ({ id: f.formatId, min: f.players.min, max: f.players.max }));
+      const formats = job.engine.getFormats().map((f) => ({ id: f.formatId, min: f.players.min, max: f.players.max, size: f.deck.minMain }));
       this.engine?.free();
       this.engine = job.engine;
       this.filling = undefined;
@@ -168,6 +168,10 @@ export class MatchHost implements HostApi {
       gaps[id] = { status: row.status, knownGaps: row.knownGaps, residue: row.residue, faults: row.faults };
     }
     return gaps;
+  }
+
+  catalog() {
+    return this.need().getCardCatalog();
   }
 
   checkDeck(format: string, deck: MatchRequest["decks"][number]): DeckCheck {

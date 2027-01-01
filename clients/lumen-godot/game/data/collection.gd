@@ -39,6 +39,7 @@ var texts := ""
 var receipt := ""
 ## Names of the engine for its steps.
 var _steps: Array = WORDS.keys()
+var _table := {}
 
 ## await. The cards that come with the game. `parent` holds the engine.
 func open_showcase(parent: Node) -> void:
@@ -108,7 +109,17 @@ func _open(parent: Node, given := "") -> void:
 		_tell(DECKS)
 		await _find_formats(reply.value.formats)
 	if problem or cancelled: close()
-	else: pack.load_decks(SaveFile.path + "." + database.slice(5, 37).hex_encode() + ".decks.json")
+	else:
+		pack.load_decks(SaveFile.path + "." + database.slice(5, 37).hex_encode() + ".decks.json")
+		await _check_saved()
+
+## await. The engine may think otherwise than when a deck was saved.
+func _check_saved() -> void:
+	var pairs: Array = []
+	var saved := pack.saved_decks()
+	for row in saved: pairs.append([row[0], [row[1].deck]])
+	var accepted := await _accepts(pairs)
+	for i in accepted.size(): saved[i][1].unfinished = not accepted[i]
 
 ## await. Tells it before the game stops for the files.
 func _tell_files(parent: Node) -> void:
@@ -145,6 +156,13 @@ func gaps_of(decks: Array[Dictionary]) -> Dictionary:
 		for id: String in deck.get("commandZone", []): ids[id] = true
 	return await card_gaps(PackedStringArray(ids.keys()))
 
+## await. Legality and status of every card. Empty when the engine can't tell.
+func card_table() -> Dictionary:
+	if _table.is_empty() and host != null:
+		var reply: LumenReply = await host.wait(host.card_catalog())
+		if reply.ok(): _table = reply.value
+	return _table
+
 func inspect_deck(format: String, deck: Dictionary) -> Dictionary:
 	var reply: LumenReply = await host.wait(host.inspect_deck(format, deck))
 	if reply.error: return {"error": reply.error}
@@ -164,7 +182,7 @@ func _find_formats(offered: Array) -> void:
 		var found := pack.decks_for(f.id)
 		var seats := PackedInt32Array()
 		for i: int in f.min: seats.append(found.defaults[i] if i < found.defaults.size() else i % (found.decks as Array).size())
-		asked.append(FORMATS.describe(f.id, f.min, f.max))
+		asked.append(FORMATS.describe(f.id, f.min, f.max, f.size))
 		lists.append([f.id, pack.seat_decks(f.id, seats)])
 	var accepted := await _accepts(lists)
 	if cancelled: return

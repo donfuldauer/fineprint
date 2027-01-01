@@ -26,7 +26,7 @@ const TEXT: Record<string, [string, string]> = {
   subgame: ["Subgame", "A game inside the game can take over the table."],
   ante: ["Ante", "Cards at stake, visible to all. Only this local game is affected."],
 };
-export function describe(f: { id: string; min: number; max: number }): FormatInfo {
+export function describe(f: { id: string; min: number; max: number; size: number }): FormatInfo {
   const [name, blurb] = TEXT[f.id] ?? [words(f.id), "Rules preset supplied by the engine."];
   return { ...f, name, blurb };
 }

@@ -30,22 +30,19 @@ the extension or the cards. [Play](../lumen/README.md#play) lists the controls.
 
 ## Build or import a deck
 
-Open **Deck builder** from Home, or **Build deck** from Play or the Gallery. Choose a format
-and a starting deck, or start a new one. Supplied decks open as copies. Search by name, type or
-rules text, click a card to inspect it, then use **+** to add it to the selected section. Choosing
-a commander also includes it in the main deck. Removing the designation leaves that card in main.
-On narrow screens, switch between **Collection** and **Draft**. Tab moves through controls,
-Enter activates a focused button and Escape cancels the draft with a prompt for unsaved changes.
+**Deck builder** on the home screen opens the decks of a format. Start a new one, import a list, edit
+one of yours or a copy of a supplied one. **Play** and the **Gallery** lead here too. The builder works
+as in the web client, whose README describes the
+[search, the filters and the deck](../lumen/README.md#deck-builder).
+
+On narrow screens, switch between **Collection** and **Your deck**. Tab moves through controls and
+Enter activates a focused button. Escape leaves the builder and keeps the draft.
 
 **Import list** accepts pasted text or a local file up to 2 MiB, including plain text, CSV, TSV,
 JSON, DEK and Cockatrice XML. Review the matched cards and warnings before replacing a draft.
-Import uses only the open collection. Fix any errors reported by the engine and give the deck a
-name to enable **Save deck**. Saving selects it in Play. Local decks are stored per database and
-format in the Godot user data directory, separate from the original collection and active match.
-
-The builder lists every finding on its card, with the deck rule and with what the engine can't do yet
-for that card. It names the rules preset, and says that the ban list is not checked. A format that no
-supplied deck fits starts with a new, empty deck.
+Import uses only the open collection. Local decks and the draft are stored per database and format
+in the Godot user data directory, separate from the original collection and active match. An
+unfinished deck can be saved, but not chosen for play.
 
 ## Your own cards
 

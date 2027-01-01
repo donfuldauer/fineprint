@@ -1,0 +1,117 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/menus/decks.gd" id="1_decks"]
+[ext_resource type="Theme" path="res://ui/theme.tres" id="2_theme"]
+[ext_resource type="Script" path="res://ui/parts/ui_button.gd" id="3_ui_button"]
+[ext_resource type="Script" path="res://ui/parts/auto_grid.gd" id="6_auto_grid"]
+
+[sub_resource type="Gradient" id="gs"]
+colors = PackedColorArray(0.055, 0.043, 0.078, 0.58, 0.027, 0.02, 0.043, 0.92)
+
+[sub_resource type="GradientTexture2D" id="page"]
+gradient = SubResource("gs")
+width = 256
+height = 256
+fill = 1
+fill_from = Vector2(0.5, 0)
+fill_to = Vector2(0.5, 0.9)
+
+[node name="Decks" type="Control"]
+script = ExtResource("1_decks")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 0
+theme = ExtResource("2_theme")
+accessibility_name = "Decks"
+
+[node name="Shade" type="TextureRect" parent="."]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+texture = SubResource("page")
+expand_mode = 1
+mouse_filter = 2
+
+[node name="Frame" type="VBoxContainer" parent="."]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/separation = 0
+
+[node name="Bar" type="MarginContainer" parent="Frame"]
+unique_name_in_owner = true
+theme_override_constants/margin_left = 38
+theme_override_constants/margin_top = 13
+theme_override_constants/margin_right = 38
+theme_override_constants/margin_bottom = 10
+
+[node name="Row" type="HBoxContainer" parent="Frame/Bar"]
+theme_override_constants/separation = 16
+
+[node name="Back" type="Button" parent="Frame/Bar/Row"]
+unique_name_in_owner = true
+script = ExtResource("3_ui_button")
+theme_type_variation = &"RoundButton"
+symbol = "back"
+symbol_size = 19
+least = Vector2(38.4, 38.4)
+icon_alignment = 1
+grow = 1.06
+accessibility_name = "Back to the main menu"
+tooltip_text = "Back to the main menu"
+size_flags_vertical = 4
+size_flags_horizontal = 4
+sfx = "ui.back"
+
+[node name="Heading" type="Label" parent="Frame/Bar/Row"]
+unique_name_in_owner = true
+theme_type_variation = &"H1"
+text = "Decks"
+size_flags_horizontal = 3
+
+[node name="Formats" type="OptionButton" parent="Frame/Bar/Row"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(200, 0)
+fit_to_longest_item = false
+clip_text = true
+accessibility_name = "Deck format"
+tooltip_text = "Deck format"
+
+[node name="Scroll" type="ScrollContainer" parent="Frame"]
+unique_name_in_owner = true
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+follow_focus = true
+
+[node name="Pad" type="MarginContainer" parent="Frame/Scroll"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+theme_override_constants/margin_left = 38
+theme_override_constants/margin_top = 8
+theme_override_constants/margin_right = 38
+theme_override_constants/margin_bottom = 24
+
+[node name="Body" type="VBoxContainer" parent="Frame/Scroll/Pad"]
+unique_name_in_owner = true
+theme_override_constants/separation = 10
+
+[node name="Note" type="Label" parent="Frame/Scroll/Pad/Body"]
+unique_name_in_owner = true
+theme_type_variation = &"Hint"
+visible = false
+autowrap_mode = 3
+accessibility_live = 1
+
+[node name="Grid" type="Container" parent="Frame/Scroll/Pad/Body"]
+unique_name_in_owner = true
+script = ExtResource("6_auto_grid")
+gap = Vector2(18, 22)
+fill = true
+least_width = 232.0

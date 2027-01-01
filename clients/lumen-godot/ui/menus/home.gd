@@ -10,7 +10,7 @@ func build() -> void:
 	var rows: Array[Array] = [["Play", "Choose a deck and take a seat", "swords", menus.go.bind("play")], ["Gallery", UiKit.plural(state.cards.size(), "card") + " in five treatments", "library", menus.go.bind("gallery")],
 		["Atelier", "Table, companion, sleeve, portrait", "spark", menus.go.bind("cosmetics")], ["Learn", "Your first turn and every keyword", "book", menus.go.bind("help")], ["Settings", "Sound, picture and comfort", "gear", menus.go.bind("settings")]]
 	if state.formats and state.store_deck.is_valid():
-		rows.insert(2, ["Deck builder", "Build, import or edit a deck", "library", menus.go.bind("builder")])
+		rows.insert(2, ["Deck builder", "Build, import or edit a deck", "hand", menus.go.bind("decks")])
 	# Phones and browsers close their apps themselves.
 	if OS.has_feature("pc"): rows.append(["Exit", "Close the game", "close", menus.exit_requested.emit])
 	if state.resumable: rows.push_front(["Resume", "Return to the match in progress", "play", menus.resume_requested.emit])

@@ -6,7 +6,8 @@ import type { BattlefieldId, CardFace, CardStyle, ManaColor, Rarity } from "../c
 import type { BestOf, DeckListing, Difficulty, ImportProgress, Loadout, MatchSetup, MenuHandlers, Menus, MenuScreen, MenuState, SeatSetup, Settings, UiDeps } from "./contract";
 import { artwork, attrs, button, colorName, divider, el, hue, iconButton, picture, plural, rich, segmented, sounds, tilt, toggle, type Child } from "./dom";
 import { icon, type IconName } from "./icons";
-import { buildDeck } from "./deckBuilder";
+import { buildDeck, catalogOf, confirmAction, type Opening } from "./deckBuilder";
+import { deckFront, deckPage } from "./deckPage";
 import { HELD, progressBar } from "./progress";
 import { gapLines, unreadNote } from "./reasons";
 import { showDetail } from "./sheets";
@@ -44,7 +45,7 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
     screen = next;
     shape = outline(state);
     host.dataset.screen = next;
-    page = { home, play, gallery, cosmetics, settings, help }[next]();
+    page = { home, play, decks, gallery, cosmetics, settings, help }[next]();
     host.replaceChildren(page.node);
     page.node.scrollTop = 0;
     on.preview({ screen: next });
@@ -61,22 +62,39 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
     return el("main", "screen " + cls, el("header", "bar", back, h, sub && el("div", "sub", sub)), el("div", "scroll", ...body), foot && el("footer", "foot", foot));
   }
 
-  function editDeck() {
-    const active = state.formats.find((f) => f.id === setup?.format) ?? state.formats[0];
-    if (!state.editor || !active) return;
+  /** The format of the decks page follows the one of the play page. */
+  let shelfFormat = "";
+  const deckFormat = () => state.formats.find((f) => f.id === (shelfFormat || setup?.format)) ?? state.formats[0];
+
+  /** Makes a deck the player's own for the next match. */
+  function takeDeck(format: string, index: number) {
+    const info = state.formats.find((f) => f.id === format)!;
+    const { defaults } = state.decksFor(format);
+    if (setup?.format !== format) {
+      setup = { format, seed: roll(), field: state.loadout.battlefield,
+        seats: Array.from({ length: info.min }, (_, i) => ({ human: i === 0, deck: defaults[i] ?? 0, difficulty: "adept" })) };
+    }
+    setup.seats[0].deck = index;
+    saveLoadout({ deck: index });
+  }
+  /** Opens the deck builder. Afterwards the player is back where they came from. */
+  function editDeck(opening: Opening) {
+    if (!state.editor) return;
+    const left = state.editor.draft(), from = screen;
+    if (left && !opening.draft) {
+      if (left.format === opening.format && left.localId && left.localId === opening.listing?.localId) opening = { ...opening, draft: left };
+      else return confirmAction(host, "You have an unsaved deck", "“" + (left.name || "New deck") + "” is not saved yet. Go on with it, or discard it and open the other deck?",
+        "Continue unsaved deck", () => editDeck({ format: left.format, draft: left }), "Discard it", () => { state.editor!.keep(null); editDeck(opening); });
+    }
     news.replaceChildren();
-    const sheet = buildDeck(host, state, deps, active.id, setup?.seats[0].deck ?? state.loadout.deck, (format, index) => {
-      const info = state.formats.find((f) => f.id === format)!;
-      const { defaults } = state.decksFor(format);
-      if (setup?.format !== format) {
-        setup = { format, seed: roll(), field: state.loadout.battlefield,
-          seats: Array.from({ length: info.min }, (_, i) => ({ human: i === 0, deck: defaults[i] ?? 0, difficulty: "adept" })) };
-      }
-      setup.seats[0].deck = index;
-      saveLoadout({ deck: index });
-      go("play");
+    const sheet = buildDeck(host, state, deps, opening, (format, index) => {
+      if (!state.decksFor(format).decks[index]?.unfinished) takeDeck(format, index);
+      shelfFormat = format;
     }, news);
-    sheet.addEventListener("close", () => on.leaveBuilder?.());
+    sheet.addEventListener("close", () => {
+      if (from === "play" || from === "decks") render(from);
+      on.leaveBuilder?.();
+    });
   }
   /** Tells in the deck builder that new cards wait for it. */
   const news = attrs(el("div", "db-held"), { "aria-live": "polite" });
@@ -87,7 +105,25 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
     news.replaceChildren();
     if (focused) news.closest("dialog")?.querySelector<HTMLElement>("input[type=search]")?.focus();
   }
-  const editorButton = () => state.editor && button("lx-button", editDeck, icon("library"), "Deck builder");
+  /** Opens the player's chosen deck from the play page, and the list of decks from anywhere else. */
+  const editorButton = () => state.editor && button("lx-button", () => {
+    const format = setup?.format ?? state.formats[0]?.id;
+    if (screen !== "play" || !format) return go("decks");
+    const listing = state.decksFor(format).decks[setup!.seats[0].deck];
+    editDeck({ format, listing });
+  }, icon("library"), screen === "play" ? "Edit deck" : "Decks");
+
+  /* --------------------------------------------------------------- decks */
+  function decks(): Page {
+    const format = deckFormat();
+    if (!state.editor || !format) return { node: shell("decks", "Decks", null, [el("p", "lx-hint", "This collection has no playable format.")]) };
+    const { sub, body } = deckPage(host, state, deps, {
+      format: format.id, open: editDeck, play: (id, index) => { takeDeck(id, index); go("play"); },
+      removed: (id, index) => { if (setup?.format === id) for (const s of setup.seats) s.deck = s.deck === index ? 0 : s.deck - Number(s.deck > index); },
+      refresh: (id) => { shelfFormat = id; const top = page?.node.querySelector(".scroll")?.scrollTop ?? 0; render("decks"); page!.node.querySelector(".scroll")!.scrollTop = top; },
+    });
+    return { node: shell("decks", "Decks", sub, body) };
+  }
 
   /* ---------------------------------------------------------------- home */
   function home(): Page {
@@ -98,7 +134,7 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
       ["Learn", "Your first turn and every keyword", "book", () => go("help")],
       ["Settings", "Sound, picture and comfort", "gear", () => go("settings")],
     ];
-    if (state.editor) items.splice(1, 0, ["Deck builder", "Build, edit or import a list", "hand", editDeck]);
+    if (state.editor) items.splice(1, 0, ["Deck builder", "Build, edit or import a list", "hand", () => go("decks")]);
     if (state.resumable) items.unshift(["Resume", "Return to the match in progress", "play", () => on.resume()]);
     const list = el("nav", "choices", ...items.map(([name, hint, sign, run], i) => {
       const b = button("choice" + (i ? "" : " first"), run, el("i", "gem"), el("span", "text", el("b", "", name), el("small", "", hint)), icon(sign));
@@ -130,7 +166,8 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
     const format = state.formats.find((f) => f.id === setup?.format) ?? state.formats[0];
     if (!format) return { node: shell("play", "Play", null, [el("p", "lx-hint", "This collection has no playable format.")]) };
     const { decks, defaults } = state.decksFor(format.id);
-    const safe = (n: number | undefined) => (n !== undefined && decks[n] ? n : 0);
+    const ready = (i: number) => !!decks[i] && !decks[i].unfinished;
+    const safe = (n: number | undefined) => (n !== undefined && ready(n) ? n : Math.max(0, decks.findIndex((_, i) => ready(i))));
     const seat = (i: number): SeatSetup => ({ human: i === 0, deck: safe(i === 0 && !setup ? state.loadout.deck ?? defaults[0] : defaults[i] ?? i % Math.max(1, decks.length)), difficulty: "adept" });
     if (!setup || setup.format !== format.id)
       setup = { format: format.id, seats: Array.from({ length: format.min }, (_, i) => seat(i)), seed: roll(), field: state.loadout.battlefield };
@@ -173,11 +210,14 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
       });
     }
 
+    const known = catalogOf(state);
+    const frontOf = (d: DeckListing) => deckFront(deps, d, known.get(d.cover ?? "")?.face, d.colors);
     function deckCard(d: DeckListing, i: number) {
       const colors = d.colors ?? [];
       const b = button("lx-deck", () => { plan.seats[0].deck = i; saveLoadout({ deck: i }); preview(i); paint(); },
-        d.hero ? artwork(deps.artUrl(d.hero), "cover", colors) : el("span", "lx-art cover"), el("span", "shade"),
-        el("span", "words", el("span", "colors", ...colors.map((c) => deps.manaGlyph(c, 22))), el("b", "", d.name), el("small", "", d.description)), el("i", "edge"));
+        frontOf(d), el("span", "shade"),
+        el("span", "words", el("span", "colors", ...colors.map((c) => deps.manaGlyph(c, 22))), el("b", "", d.name), el("small", "", d.unfinished ? "Not ready to play" : d.description)), el("i", "edge"));
+      b.disabled = !!d.unfinished;
       attrs(b, { role: "radio" });
       b.style.setProperty("--hue", hue(colors));
       b.style.setProperty("--i", String(i));
@@ -189,19 +229,19 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
     const shelf = attrs(el("div", "shelf"), { role: "radiogroup", "aria-label": "Your deck" });
     decks.forEach((d, i) => shelf.append(deckCard(d, i)));
     if (!decks.length) shelf.append(el("div", "bare lx-glass", el("p", "prose", "None of the supplied decks fits " + format.name + ". Build one to play."),
-      state.editor && button("lx-button", editDeck, icon("library"), "Build a deck")));
+      state.editor && button("lx-button", () => editDeck({ format: format.id }), icon("library"), "Build a deck")));
     shelf.style.setProperty("--n", String(Math.max(1, decks.length)));
     arrows(shelf);
     lead.append(divider("Your deck"), shelf);
 
     function rowFor(s: SeatSetup, i: number) {
       const d = decks[s.deck], name = i ? "Player " + (i + 1) : "You";
-      const pick = (by: number) => { s.deck = (s.deck + by + decks.length) % decks.length; paint(); };
+      const pick = (by: number) => { do s.deck = (s.deck + by + decks.length) % decks.length; while (!ready(s.deck)); paint(); };
       const prev = button("lx-round small", () => pick(-1), icon("left")), next = button("lx-round small", () => pick(1), icon("right"));
       prev.setAttribute("aria-label", "Previous deck for " + name);
       next.setAttribute("aria-label", "Next deck for " + name);
-      prev.disabled = next.disabled = decks.length < 2;
-      const cover = d?.hero ? artwork(deps.artUrl(d.hero), "cover", d.colors) : el("span", "lx-art cover");
+      prev.disabled = next.disabled = decks.filter((_, n) => ready(n)).length < 2;
+      const cover = d ? frontOf(d) : el("span", "lx-art cover");
       const row = el("div", "seat", cover, el("div", "text", el("small", "", name), attrs(el("b", "", d?.name ?? "No deck"), { "aria-live": "polite" })), el("div", "switch", prev, next),
         segmented(name + " is played by", [{ value: false, text: "Bot", node: icon("bot") }, { value: true, text: "Person", node: icon("person") }], s.human, (v) => { s.human = v; paint(); }, "kind"),
         segmented("Skill of " + name, LEVELS, s.difficulty, (v) => { s.difficulty = v; }, "level"));
@@ -222,7 +262,7 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
       if (focus >= 0) seats.querySelectorAll("button")[focus]?.focus();
       const people = plan.seats.filter((s) => s.human).length;
       (start.lastElementChild as HTMLElement).textContent = !people ? "Watch the bots play" : people > 1 ? "Shared device: hands stay hidden between turns" : decks[own.deck]?.name ?? "";
-      start.disabled = !decks.length;
+      start.disabled = !plan.seats.every((x) => ready(x.deck));
       length.hidden = plan.seats.length !== 2;
       warn();
     }
@@ -240,7 +280,7 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
       const ok = /^\d{1,20}$/.test(seedInput.value.trim()) && BigInt(seedInput.value) <= 0xffffffffffffffffn;
       attrs(seedInput, { "aria-invalid": !ok });
       if (ok) { plan.seed = BigInt(seedInput.value); pinned = true; }
-      start.disabled = !ok || !decks.length;
+      start.disabled = !ok || !plan.seats.every((x) => ready(x.deck));
     };
     const shuffle = iconButton("dice", "New seed", () => { plan.seed = roll(); pinned = false; seedInput.value = String(plan.seed); seedInput.oninput!(new Event("input") as InputEvent); deps.sound.sfx("card.shuffle"); }, "small");
 

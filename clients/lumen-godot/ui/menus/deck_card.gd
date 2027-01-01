@@ -8,15 +8,15 @@ extends UiButton
 var _shift := Vector2.ZERO
 var _aim := Vector2.ZERO
 
-func fill(deck: UiTypes.DeckListing) -> DeckCard:
+func fill(deck: UiTypes.DeckListing, card: CardFace = null) -> DeckCard:
 	named(deck.name)
 	accessibility_description = deck.description
 	var cover := %Cover as ArtPicture
 	cover.hue = UiKit.hue(deck.colors)
 	cover.shade = ArtPicture.Shade.TEXT
-	if deck.hero: cover.slug = deck.hero
+	cover.show_front(deck, card)
 	(%Name as Label).text = deck.name
-	(%Text as Label).text = deck.description
+	(%Text as Label).text = "Not ready to play" if deck.unfinished else deck.description
 	for c in deck.colors:
 		var gem := TextureRect.new()
 		gem.texture = UiKit.symbol(c, 22, self)

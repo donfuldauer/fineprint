@@ -223,6 +223,11 @@ impl RulesEngine {
         self.cards.get(id)
     }
 
+    /// All current effective definitions in cardDefId order.
+    pub fn card_definitions(&self) -> impl Iterator<Item = &CardDefinitionDSL> {
+        self.cards.values()
+    }
+
     /// `getCardSupportReport`: all non-VERIFIED cards in cardDefId order.
     #[must_use]
     pub fn get_card_support_report(&self) -> Vec<SupportEntry> {

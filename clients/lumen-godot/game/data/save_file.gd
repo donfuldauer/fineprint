@@ -61,6 +61,10 @@ func _read_settings(s: Dictionary) -> void:
 	settings.display = _pick(DISPLAYS, s.get("display"), "borderless")
 	settings.picture_height = int(_number(s.get("picture_height"), -1, 8640, 0))
 	settings.window_height = int(_number(s.get("window_height"), 0, 8640, 0))
+	settings.builder_width = _number(s.get("builder_width"), 96, 420, 176)
+	settings.builder_sort = _pick(["color", "value", "name", "rarity"], s.get("builder_sort"), "color")
+	settings.builder_only = _flag(s.get("builder_only"), true)
+	settings.builder_grouping = _pick(["type", "value"], s.get("builder_grouping"), "type")
 
 static func _pick(list: PackedStringArray, value: Variant, otherwise: String) -> String: return value if value is String and value in list else otherwise
 static func _number(value: Variant, least: float, most: float, otherwise: float) -> float:

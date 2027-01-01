@@ -10,7 +10,7 @@
  *   createDecision(q: PendingChoice, context: DecisionContext): Decision
  * and imports its own CSS and fonts.
  */
-import type { Answer, Deck, PendingChoice } from "@fineprint/wasm";
+import type { Answer, CardCatalog, Deck, PendingChoice } from "@fineprint/wasm";
 import type { CardGaps, DeckCheck, PaymentPreview, Verdict } from "../host/protocol";
 import type {
   BattlefieldId, BattlefieldInfo, CardFace, CardStyle, CompanionId, CompanionInfo, Halo, ManaColor,
@@ -27,9 +27,23 @@ export interface DeckListing {
   colors?: ManaColor[];
   /** Card id without its "lumen." prefix, used as cover art. */
   hero?: string;
+  /** Card id of the picture on the front, for decks from the deck builder. */
+  cover?: string;
+  /** Saved before the engine accepts it, so it can't be played yet. */
+  unfinished?: boolean;
   deck: Deck;
 }
-export interface FormatInfo { id: string; name: string; blurb: string; min: number; max: number }
+/** Work in the deck builder that is not saved yet. There is one at most. */
+export interface DeckDraft {
+  format: string;
+  /** The saved deck that it changes. */
+  localId?: string;
+  name: string;
+  cover?: string;
+  deck: Deck;
+}
+/** `size` is the smallest main deck. */
+export interface FormatInfo { id: string; name: string; blurb: string; min: number; max: number; size: number }
 
 /** Games in a match. Whoever wins more than half of them wins the match. */
 export type BestOf = 1 | 3;
@@ -92,6 +106,11 @@ export interface DeckEditor {
   parse(text: string): Promise<{ name: string; deck: Deck; warnings: string[] }>;
   save(format: string, listing: DeckListing, previous?: string): number;
   remove(format: string, id: string): void;
+  /** Legality and status of every card. */
+  catalog(): Promise<CardCatalog>;
+  draft(): DeckDraft | null;
+  /** Null forgets the draft. Never fails: a draft that can't be kept is lost with the page. */
+  keep(draft: DeckDraft | null): void;
 }
 /** Where the import of a card collection stands. */
 export interface ImportProgress {
@@ -127,7 +146,7 @@ export interface MenuState {
   /** True when a paused match can be resumed. */
   resumable: boolean;
 }
-export type MenuScreen = "home" | "play" | "gallery" | "cosmetics" | "settings" | "help";
+export type MenuScreen = "home" | "play" | "decks" | "gallery" | "cosmetics" | "settings" | "help";
 export interface MenuHandlers {
   start(setup: MatchSetup): void;
   resume(): void;

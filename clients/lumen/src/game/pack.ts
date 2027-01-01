@@ -89,6 +89,7 @@ export function readPack(value: unknown): Pack {
         id: typeof d.id === "string" ? d.id : undefined, name: short(d.name, 80), description: short(d.description, 300),
         colors: Array.isArray(d.colors) ? COLORS.filter((c) => d.colors.includes(c)) : undefined,
         hero: typeof d.hero === "string" ? d.hero : undefined,
+        cover: typeof d.cover === "string" ? short(d.cover, 80) : undefined,
         deck: { ...d.deck, sideboard: d.deck.sideboard ?? [] },
       };
     });
@@ -128,7 +129,7 @@ export function printed(id: string, pack: Pack, loadout?: Loadout): CardFace {
     power: m.power ?? null, toughness: m.toughness ?? null, basePower: m.power ?? null, baseToughness: m.toughness ?? null,
     rarity: m.rarity ?? "common", art: short(m.art, 60).replace(/[^a-z0-9_]/g, "") || "",
     style: loadout?.styles[id] ?? defaultStyle(m), foil: loadout?.foils[id] ?? m.rarity === "mythic",
-    landColors: made, token: !!m.token,
+    landColors: made, token: !!m.token, set: short(m.set, 32).toUpperCase() || undefined,
   };
 }
 const defaultStyle = (m: CardMeta): CardStyle => (m.rarity === "mythic" ? "borderless" : "standard");

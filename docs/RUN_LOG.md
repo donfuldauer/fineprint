@@ -1379,3 +1379,13 @@ P4 T2, Claude Code. With two players, Play offers best of 1 or best of 3 in the
 web client and in Lumen Godot. Between games each person swaps cards with the
 sideboard, and the loser of the last game chooses who starts. The engine and its
 contracts are unchanged. The pull request records the validation results.
+
+## User request — a new deck builder in both Lumen clients
+
+P4 T2, Claude Code. The web client and Lumen Godot get a decks page and a rebuilt
+deck builder: sharp cards at every size, one wall with filters and typed searches,
+legality of each card, mana curve and lands, sideboard by click or drag, undo,
+drafts, piles, sample hands and export as text. The bindings gain one call,
+`getCardCatalog` (CR-408). With a private list of 36,000 cards on a cloud machine,
+a search in Lumen Godot takes about 0.1 seconds. No external card data is
+committed. The pull request records the validation results.

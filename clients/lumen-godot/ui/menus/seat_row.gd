@@ -10,8 +10,10 @@ signal changed
 const LEVELS: Array[String] = ["apprentice", "adept", "archmage"]
 var _seat: UiTypes.SeatSetup
 var _decks: Array[UiTypes.DeckListing]
+var _cards: Array[CardFace] = []
 
-func fill(seat: UiTypes.SeatSetup, number: int, decks: Array[UiTypes.DeckListing], wrap := false) -> SeatRow:
+func fill(seat: UiTypes.SeatSetup, number: int, decks: Array[UiTypes.DeckListing], wrap := false, cards: Array[CardFace] = []) -> SeatRow:
+	_cards = cards
 	(%Kind as Segments).wrap = wrap
 	(%Level as Segments).wrap = wrap
 	_seat = seat
@@ -32,7 +34,9 @@ func fill(seat: UiTypes.SeatSetup, number: int, decks: Array[UiTypes.DeckListing
 
 func _turn(by: int) -> void:
 	if _decks.is_empty(): return
-	_seat.deck = posmod(_seat.deck + by, _decks.size())
+	for i in _decks.size():
+		_seat.deck = posmod(_seat.deck + by, _decks.size())
+		if not _decks[_seat.deck].unfinished: break
 	_paint()
 	changed.emit()
 
@@ -40,7 +44,7 @@ func _paint() -> void:
 	var deck: UiTypes.DeckListing = _decks[_seat.deck] if _seat.deck < _decks.size() else null
 	(%Deck as Label).text = deck.name if deck else "No deck"
 	(%Cover as ArtPicture).hue = UiKit.hue(deck.colors if deck else PackedStringArray())
-	(%Cover as ArtPicture).slug = deck.hero if deck else ""
+	(%Cover as ArtPicture).show_front(deck, DeckCatalog.of(_cards).face_of(deck.cover) if deck and deck.cover else null)
 	(%Tint as Control).modulate = UiKit.hue(deck.colors if deck else PackedStringArray())
 	(%Level as Segments).enable(not _seat.human)
 

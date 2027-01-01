@@ -17,7 +17,7 @@ var _filter: Menus.Filter
 
 func build() -> void:
 	(%BuildDeck as UiButton).visible = not state.formats.is_empty() and state.store_deck.is_valid()
-	(%BuildDeck as UiButton).pressed.connect(menus.go.bind("builder"))
+	(%BuildDeck as UiButton).pressed.connect(menus.go.bind("decks"))
 	_filter = menus.filter
 	%Prev.pressed.connect(_page.bind(-PAGE))
 	%Next.pressed.connect(_page.bind(PAGE))

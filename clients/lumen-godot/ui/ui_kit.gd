@@ -234,7 +234,7 @@ static func plural(n: int, one: String, many := "") -> String:
 static func sfx(name: String, options := {}) -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	var sound := tree.root.get_node_or_null(^"Sound") as SoundBoard if tree else null
-	if sound: sound.sfx(name, options)
+	if sound and name: sound.sfx(name, options)
 
 ## Fades a control in while it glides to its place.
 static func enter(node: Control, delay := 0.0, from := Vector2(0, 14), seconds := 0.45) -> void:

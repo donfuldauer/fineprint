@@ -71,6 +71,8 @@ func _listings(value: Variant) -> Array[UiTypes.DeckListing]:
 		listing.description = _text(entry.get("description"), 300)
 		listing.colors = _colors(entry.get("colors"))
 		listing.hero = _text(entry.get("hero"), 80)
+		listing.cover = _text(entry.get("cover"), 200)
+		listing.key = _text(entry.get("key"), 40)
 		listing.deck = (entry.deck as Dictionary).duplicate(true)
 		if listing.deck.get("sideboard") == null: listing.deck.sideboard = []
 		out.append(listing)
@@ -133,6 +135,7 @@ func printed(id: String, loadout: UiTypes.Loadout = null) -> CardFace:
 		face.style = loadout.styles.get(id, face.style)
 		face.foil = loadout.foils.get(id, face.foil)
 	face.token = m.get("token") == true
+	face.edition = _text(m.get("set"), 12).to_upper()
 	if "LAND" in face.types: face.land_colors = land_colors(face.type_line.split(" ", false), face.text)
 	# A pack may name the color of a land that comes without text.
 	var given := _text(m.get("land"), 1)
@@ -249,7 +252,13 @@ func load_decks(path: String) -> void:
 	for id: String in reader.data:
 		next[id] = parsed._listings(reader.data[id])
 		if parsed.problem: return
-		for item: UiTypes.DeckListing in next[id]: item.local = true
+		var keys := {}
+		for i: int in next[id].size():
+			var item: UiTypes.DeckListing = next[id][i]
+			item.local = true
+			# Older files have no keys.
+			if item.key == "" or item.key in keys: item.key = "old-%d" % i
+			keys[item.key] = true
 	_saved = next
 	_read_only = false
 
@@ -264,6 +273,7 @@ func store_deck(format: String, old: UiTypes.DeckListing, item: UiTypes.DeckList
 		if item: rows[index] = item
 		else: rows.remove_at(index)
 	elif item: rows.append(item)
+	if item and item.key == "": item.key = old.key if old else Crypto.new().generate_random_bytes(12).hex_encode()
 	if rows.size() > MOST_DECKS: return "Delete a saved deck before adding another."
 	if rows: next[format] = rows
 	else: next.erase(format)
@@ -271,7 +281,7 @@ func store_deck(format: String, old: UiTypes.DeckListing, item: UiTypes.DeckList
 	for key: String in next:
 		records[key] = []
 		for row: UiTypes.DeckListing in next[key]:
-			records[key].append({"name": row.name, "deck": row.deck, "colors": row.colors, "description": row.description})
+			records[key].append({"name": row.name, "deck": row.deck, "colors": row.colors, "description": row.description, "cover": row.cover, "key": row.key})
 	var bytes := JSON.stringify(records).to_utf8_buffer()
 	if bytes.size() > MOST_BYTES: return "Saved decks are full. Delete an old deck first."
 	var file := FileAccess.open(local_path + ".new", FileAccess.WRITE)
@@ -281,3 +291,48 @@ func store_deck(format: String, old: UiTypes.DeckListing, item: UiTypes.DeckList
 	if item: item.local = true
 	_saved = next
 	return ""
+
+## Every saved deck as [format, DeckListing].
+func saved_decks() -> Array[Array]:
+	var out: Array[Array] = []
+	for id: String in _saved: for item: UiTypes.DeckListing in _saved[id]: out.append([id, item])
+	return out
+
+# ------------------------------------------------------------------------ draft
+
+var _draft: UiTypes.DeckDraft
+var _draft_read := false
+
+func _draft_path() -> String: return local_path.trim_suffix(".decks.json") + ".draft.json"
+
+## The unsaved work of the deck builder, or null.
+func read_draft() -> UiTypes.DeckDraft:
+	if _draft_read: return _draft
+	_draft_read = true
+	var path := _draft_path()
+	if local_path == "" or not FileAccess.file_exists(path) or FileAccess.get_size(path) > MOST_BYTES: return null
+	var reader := JSON.new()
+	if reader.parse(FileAccess.get_file_as_string(path)) != OK or not reader.data is Dictionary: return null
+	var found := CardPack.new()._listings([reader.data])
+	if found.is_empty(): return null
+	var out := UiTypes.DeckDraft.new()
+	out.format = _text(reader.data.get("format"), 80)
+	out.name = found[0].name
+	out.cover = found[0].cover
+	out.deck = found[0].deck
+	if (_saved.get(out.format, []) as Array).any(func(d: UiTypes.DeckListing) -> bool: return d.key == found[0].key): out.key = found[0].key
+	_draft = out
+	return _draft
+
+func keep_draft(draft: UiTypes.DeckDraft) -> void:
+	_draft = draft
+	_draft_read = true
+	if local_path == "": return
+	if draft == null:
+		if FileAccess.file_exists(_draft_path()): DirAccess.remove_absolute(_draft_path())
+		return
+	var file := FileAccess.open(_draft_path() + ".new", FileAccess.WRITE)
+	if file == null: return
+	var done := file.store_string(JSON.stringify({"format": draft.format, "key": draft.key, "name": draft.name, "cover": draft.cover, "deck": draft.deck}))
+	file.close()
+	if done: DirAccess.rename_absolute(_draft_path() + ".new", _draft_path())

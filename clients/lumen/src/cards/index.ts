@@ -17,6 +17,9 @@ export { SLEEVES };
 
 const STYLES: CardStyle[] = ["standard", "borderless", "comic", "glass", "retro"];
 
+/** Squared widths that the printer keeps, about 190 MB of pictures. */
+const KEPT = 34e6;
+
 /** Prints whole cards to flat pictures with the same shader the table uses. */
 class Printer {
   private readonly scene = new Scene();
@@ -25,6 +28,8 @@ class Printer {
   private readonly u;
   private readonly materials = new Map<string, ShaderMaterial>();
   private readonly done = new Map<string, Promise<HTMLCanvasElement>>();
+  /** Squared widths of the pictures in `done`. */
+  private kept = 0;
   private tail: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly kit: Kit) {
@@ -39,14 +44,19 @@ class Printer {
   async get(face: CardFace, width: number): Promise<HTMLCanvasElement> {
     const w = Math.min(1024, Math.max(32, Math.round(width))), key = w + JSON.stringify(face);
     let made = this.done.get(key);
-    if (made) this.done.delete(key);
+    if (made) { this.done.delete(key); this.kept -= w * w; }
     else {
       made = this.tail.then(() => this.print(face, w));
       this.tail = made.catch(() => {});
-      made.catch(() => this.done.delete(key));
+      made.catch(() => { if (this.done.delete(key)) this.kept -= w * w; });
     }
     this.done.set(key, made);
-    if (this.done.size > 260) this.done.delete(this.done.keys().next().value!);
+    // Large pictures take more memory, so fewer of them stay.
+    for (this.kept += w * w; this.done.size > 260 || (this.kept > KEPT && this.done.size > 24);) {
+      const oldest = this.done.keys().next().value!;
+      this.done.delete(oldest);
+      this.kept -= parseInt(oldest) ** 2;
+    }
     const master = await made;
     // A canvas can only be in one place, so every caller gets a copy.
     const [copy, c] = canvas(master.width, master.height);

@@ -2,8 +2,9 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
+import type { CardCatalog } from "@fineprint/wasm";
 import type { Host } from "../host/client";
-import type { DeckEditor, DeckListing, FormatInfo } from "../ui/contract";
+import type { DeckDraft, DeckEditor, DeckListing, FormatInfo } from "../ui/contract";
 import { decksFor } from "./formats";
 import { parseDeckList } from "./importList";
 import { readPack, type Collection } from "./pack";
@@ -26,7 +27,8 @@ export async function deckLibrary(collection: Collection, formats: FormatInfo[],
       for (const [i, listing] of restored.entries()) {
         const localId = input[i].localId;
         if (typeof localId !== "string" || safe.some((d) => d.localId === localId)) continue;
-        if (await host.valid(id, [listing.deck])) safe.push({ ...listing, localId });
+        // The engine may think otherwise than when the deck was saved.
+        safe.push({ ...listing, localId, unfinished: !(await host.valid(id, [listing.deck])) || undefined });
       }
       saved.set(id, safe);
     } catch { /* Ignore inaccessible storage and malformed drafts. */ }
@@ -43,14 +45,34 @@ export async function deckLibrary(collection: Collection, formats: FormatInfo[],
     }
     saved.set(format, next);
   }
+  const draftKey = "lumen.draft.v1." + fingerprint;
+  let draft: DeckDraft | null = null, table: Promise<CardCatalog> | undefined;
+  if (fingerprint) try {
+    const input = JSON.parse(localStorage.getItem(draftKey) ?? "null");
+    if (input && formats.some((f) => f.id === input.format)) {
+      const [{ name, cover, deck }] = readPack({ decks: [input] }).decks;
+      const localId = saved.get(input.format)?.find((d) => d.localId === input.localId)?.localId;
+      draft = { format: input.format, localId, name, cover, deck };
+    }
+  } catch { /* As above. */ }
   return {
+    catalog: () => table ??= host.catalog().catch((error) => { table = undefined; throw error; }),
+    draft: () => draft,
+    keep(next) {
+      draft = next;
+      if (fingerprint) try {
+        if (next) localStorage.setItem(draftKey, JSON.stringify(next));
+        else localStorage.removeItem(draftKey);
+      } catch { /* The draft still lasts as long as the page. */ }
+    },
     check: (format, deck) => host.checkDeck(format, deck),
     parse: (text) => parseDeckList(text, pack),
     save(format, listing, previous) {
       const localId = previous ?? crypto.getRandomValues(new Uint32Array(4)).join("-");
       const entries = saved.get(format) ?? [];
       const item = { ...listing, localId };
-      write(format, previous ? entries.map((e) => e.localId === previous ? item : e) : [...entries, item]);
+      write(format, // A draft can outlive its deck.
+        entries.some((e) => e.localId === localId) ? entries.map((e) => e.localId === localId ? item : e) : [...entries, item]);
       return decksFor(pack, format).decks.findIndex((d) => d.localId === localId);
     },
     remove(format, id) {

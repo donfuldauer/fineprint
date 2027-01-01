@@ -184,13 +184,14 @@ test("REQ-NFR-003: cards that arrive during a match wait until it is left", asyn
 
 test("REQ-NFR-003: cards that arrive while the deck builder is open wait until it is left", async ({ page }) => {
   await open(page);
-  const builder = page.getByRole("dialog", { name: "Deck builder", exact: true }), notice = builder.locator(".db-held");
+  const builder = page.getByRole("dialog", { name: "Deck builder", exact: true }), notice = builder.locator(".db-held").first();
   const draft = async (name) => {
     await choose(page);
     await page.evaluate(() => { window.hold = true; });
     await button(page, "Import").click();
     await button(page, "Back to the main menu").click();
     await button(page, /^Deck builder/).click();
+    await button(page, "New deck").click();
     await builder.getByLabel("Deck name").fill(name);
     await page.evaluate(() => window.release());
     await expect(notice).toContainText("They will be used when you leave the deck builder.");
@@ -198,8 +199,8 @@ test("REQ-NFR-003: cards that arrive while the deck builder is open wait until i
   };
   const leave = async () => {
     await button(builder, "Close deck builder").click();
-    await button(page, "Discard").click();
     await expect(builder).toHaveCount(0);
+    await button(page, "Back to the main menu").click();
   };
   await draft("First draft");
   await button(notice, "Cancel import").click();
@@ -208,7 +209,6 @@ test("REQ-NFR-003: cards that arrive while the deck builder is open wait until i
   await leave();
   await expect(inUse(page)).toHaveText("Showcase set");
   await draft("Second draft");
-  await expect(inUse(page)).toHaveText("Showcase set");
   await leave();
   await expect(inUse(page)).toHaveText("My Cards");
   await expect.poll(() => stored(page)).toEqual(KEPT);

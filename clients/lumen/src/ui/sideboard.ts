@@ -4,7 +4,8 @@
 
 import type { Deck } from "@fineprint/wasm";
 import type { SideboardRequest, UiDeps } from "./contract";
-import { attrs, button, dismiss, el, hue, iconButton, modal, rich, segmented, sounds } from "./dom";
+import { deckRow, dragging, peek } from "./deckRows";
+import { attrs, button, dismiss, el, iconButton, modal, segmented, sounds } from "./dom";
 import { icon } from "./icons";
 import { issueRule } from "./reasons";
 import { showDetail } from "./sheets";
@@ -49,8 +50,8 @@ export function showSideboard(host: HTMLElement, deps: UiDeps, ask: SideboardReq
 
     const heads = { main: el("h2"), sideboard: el("h2") };
     const lists = {
-      main: attrs(el("div", "db-list"), { role: "region", "aria-label": "Main deck" }),
-      sideboard: attrs(el("div", "db-list"), { role: "region", "aria-label": "Sideboard" }),
+      main: attrs(el("div", "db-list"), { role: "list", "aria-label": "Main deck", "data-from": "main", "data-drop": "main" }),
+      sideboard: attrs(el("div", "db-list"), { role: "list", "aria-label": "Sideboard", "data-from": "sideboard", "data-drop": "sideboard" }),
     };
     const report = attrs(el("div", "db-report"), { role: "status" });
     const start = button("lx-primary", () => { dismiss(sheet); ask.done(deck(), first); }, el("b", "", ask.action));
@@ -73,13 +74,14 @@ export function showSideboard(host: HTMLElement, deps: UiDeps, ask: SideboardReq
       heads[pile].textContent = title + " · " + total(rows);
       list.replaceChildren(...rows.map(({ cardDefId: id, count }) => {
         const face = ask.face(id), by = (piles.main.get(id) ?? 0) - (before.get(id) ?? 0);
-        const move1 = iconButton(pile === "main" ? "right" : "left", "Move one " + face.name + " " + to, () => move(id, pile), "small");
         // A leader stays in the main deck.
-        move1.disabled = pile === "main" && count <= leaders.filter((x) => x === id).length;
-        const row = el("div", "db-row", attrs(button("db-label", () => showDetail(host, deps, face), face.name), { "aria-label": "Inspect " + face.name }),
-          pile === "main" && by > 0 && el("span", "swap in", "+" + by), pile === "sideboard" && by < 0 && el("span", "swap out", "+" + -by),
-          face.cost && el("span", "cost", rich(face.cost, deps.manaGlyph, 15)), el("b", "", String(count)), move1);
-        row.style.setProperty("--hue", hue(face.colors));
+        const stays = pile === "main" && count <= leaders.filter((x) => x === id).length, inspect = () => showDetail(host, deps, face);
+        const row = deckRow(deps, {
+          id, face, count, label: "Move one " + face.name + " " + to, click: () => { if (!stays) move(id, pile); }, inspect,
+          marks: [pile === "main" && by > 0 && el("span", "swap in", "+" + by), pile === "sideboard" && by < 0 && el("span", "swap out", "+" + -by)],
+          tools: [iconButton("search", "Inspect " + face.name, inspect, "small")],
+        });
+        row.querySelector<HTMLButtonElement>(".db-label")!.disabled = stays;
         return row;
       }));
       if (!rows.length) list.append(el("p", "lx-hint", pile === "main" ? "Your main deck is empty." : "Your sideboard is empty."));
@@ -121,6 +123,11 @@ export function showSideboard(host: HTMLElement, deps: UiDeps, ask: SideboardReq
         el("div", "actions", button("lx-button", () => { dismiss(sheet); ask.leave(); }, "Leave the match"), start))));
     draw("main");
     draw("sideboard");
+    for (const pile of ["main", "sideboard"] as const) peek(sheet, deps, lists[pile], ask.face);
+    dragging(sheet, (id) => ask.face(id).name, (id, from, to) => {
+      const stays = from === "main" && piles.main.get(id)! <= leaders.filter((x) => x === id).length;
+      if (to && !stays) move(id, from as Pile);
+    });
     if (sheet.open) heading.focus({ preventScroll: true });
   }
 }

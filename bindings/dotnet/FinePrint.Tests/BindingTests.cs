@@ -44,6 +44,7 @@ public class BindingTests
         Assert.Equal(2, e.GetCardSupportReport().Length);
         Assert.Single(e.GetCardSupportReport(new() { ["cardDefId"] = accepted[0] }));
         Assert.NotNull(e.GetCardDefinition(accepted[1]));
+        Assert.Equal(2, e.GetCardCatalog()["cards"]!.AsObject().Count);
         var format = e.GetFormats()[0];
         format["banlistRef"] = null;
         format["deck"]!["minMain"] = 8;

@@ -270,7 +270,7 @@ export async function run(lab: Lab) {
   const decks = Object.entries(SETS).map(([id, s]) => ({ id, name: s.name, description: s.blurb, colors: s.colors, hero: s.hero, deck: { main: s.cards.map((c) => ({ cardDefId: "lumen." + c[0], count: 4 })), sideboard: [] } }));
   const state: MenuState = {
     decks, decksFor: () => ({ decks, defaults: [0, 1, 2, 3, 0, 1, 2, 3] }), cards: FACES, collection: "Showcase set", resumable: params.has("resume"),
-    formats: [{ id: "core-duel", name: "Duel", blurb: "Two players, 20 life, 60 cards.", min: 2, max: 2 }, { id: "core-free-for-all", name: "Free for all", blurb: "Everyone against everyone.", min: 3, max: 8 }],
+    formats: [{ id: "core-duel", name: "Duel", blurb: "Two players, 20 life, 60 cards.", min: 2, max: 2, size: 60 }, { id: "core-free-for-all", name: "Free for all", blurb: "Everyone against everyone.", min: 3, max: 8, size: 60 }],
     loadout: { name: "Wren", battlefield: "auto", companion: "ember", avatar: "ixaru", sleeve: "gilded", styles: {}, foils: {}, deck: 0, bestOf: 1 },
     settings: { volumes: { master: 0.8, music: 0.6, effects: 0.8, ambience: 0.5 }, quality: "auto", reducedMotion: false, textScale: Number(params.get("scale") ?? 1), autoPass: true, autoTap: true, orderGraveyard: false, stopOwnSpell: false, stopEndStep: false, speed: 1, patternHalos: false },
   };

@@ -263,6 +263,13 @@ impl LumenHost {
         self.send(Ok(Request::Gaps(ids)))
     }
 
+    /// `{ formats, cards }` of the whole database. A card has one letter per format, `L` legal, `B`
+    /// banned, `R` restricted or `N` not legal, and then `F`, `P` or `U`: fully, partly or not read.
+    #[func]
+    fn card_catalog(&mut self) -> i64 {
+        self.send(Ok(Request::Catalog))
+    }
+
     /// Import a deck against the local catalog without touching match state.
     #[func]
     fn parse_deck_list(&self, text: GString, catalog_json: GString) -> Variant {

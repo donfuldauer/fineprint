@@ -21,7 +21,7 @@ signal builder_left
 signal restore_requested
 signal exit_requested
 
-const PAGES: Dictionary[String, PackedScene] = {"builder": preload("res://ui/menus/builder.tscn"), "home": preload("res://ui/menus/home.tscn"), "play": preload("res://ui/menus/play.tscn"), "gallery": preload("res://ui/menus/gallery.tscn"),
+const PAGES: Dictionary[String, PackedScene] = {"builder": preload("res://ui/menus/builder.tscn"), "decks": preload("res://ui/menus/decks.tscn"), "home": preload("res://ui/menus/home.tscn"), "play": preload("res://ui/menus/play.tscn"), "gallery": preload("res://ui/menus/gallery.tscn"),
 	"cosmetics": preload("res://ui/menus/cosmetics.tscn"), "settings": preload("res://ui/menus/settings.tscn"), "help": preload("res://ui/menus/help.tscn")}
 
 ## Choices on the play screen survive a visit to another screen.
@@ -33,6 +33,21 @@ class Plan:
 	var pinned := false
 	var battlefield := "auto"
 
+## What the deck builder starts with.
+class Opening:
+	var format := ""
+	## Deck to change. A supplied one is copied. Null for a new deck.
+	var listing: UiTypes.DeckListing
+	## Goes on with this draft.
+	var draft: UiTypes.DeckDraft
+	## Starts with the window for a deck list.
+	var importing := false
+	func _init(format_: String, listing_: UiTypes.DeckListing = null, draft_: UiTypes.DeckDraft = null, importing_ := false) -> void:
+		format = format_
+		listing = listing_
+		draft = draft_
+		importing = importing_
+
 class Filter:
 	var colors: Array[String] = []
 	var type := ""
@@ -43,7 +58,11 @@ class Filter:
 var state: UiTypes.MenuState
 var screen := "home"
 var plan: Plan
-var previous := "home"
+## The page before the deck builder, which it goes back to.
+var came_from := "decks"
+## Format of the decks page, or "" for the one of the play page.
+var shelf := ""
+var opening: Opening
 var saved_format := ""
 var saved_index := -1
 var filter := Filter.new()
@@ -76,6 +95,8 @@ func forget_choices() -> void:
 	plan = null
 	saved_format = ""
 	saved_index = -1
+	shelf = ""
+	opening = null
 
 ## Shows new state. The screen is only built again when its cards, decks or formats changed.
 func update_state(new_state: UiTypes.MenuState) -> void:
@@ -125,12 +146,40 @@ func go(next: String) -> void:
 	UiKit.sfx("ui.back" if next == "home" else "ui.open")
 	render(next)
 
+## Opens the deck builder. Unsaved work in it comes first.
+func edit(next: Opening) -> void:
+	var left: UiTypes.DeckDraft = state.draft.call() if state.draft.is_valid() else null
+	if left and next.draft == null:
+		if next.listing and next.listing.local and left.format == next.format and left.key == next.listing.key: next.draft = left
+		elif state.formats.any(func(f: UiTypes.FormatInfo) -> bool: return f.id == left.format):
+			var sheet := PopupSheet.show_popup(self, "You have an unsaved deck")
+			sheet.body.add_child(UiKit.label("“%s” is not saved yet. Go on with it, or discard it and open the other deck?" % (left.name if left.name else "New deck"), &"Prose", true))
+			sheet.offer("Discard it", func() -> void:
+				state.keep_draft.call(null)
+				edit(next))
+			sheet.offer("Continue unsaved deck", func() -> void: edit(Opening.new(left.format, null, left)))
+			return
+	opening = next
+	go("builder")
+
+## For the deck builder. Without anything chosen it goes on with the draft, or takes the deck of the player.
+func take_opening() -> Opening:
+	var out := opening
+	opening = null
+	if out: return out
+	var left: UiTypes.DeckDraft = state.draft.call() if state.draft.is_valid() else null
+	if left and state.formats.any(func(f: UiTypes.FormatInfo) -> bool: return f.id == left.format): return Opening.new(left.format, null, left)
+	var format := plan.format if plan else state.formats[0].id
+	var decks: Array = state.decks_for.call(format).decks
+	var at := plan.seats[0].deck if plan else state.loadout.deck
+	return Opening.new(format, decks[at if at >= 0 and at < decks.size() else 0] if decks else null)
+
 func render(next: String) -> void:
 	if _page:
 		remove_child(_page)
 		_page.queue_free()
 	var left := screen == "builder" and next != "builder"
-	previous = screen
+	if next == "builder" and screen != "builder": came_from = screen if screen in ["play", "decks"] else "decks"
 	screen = next
 	_shape = _outline()
 	_room = _kind_of_room()
