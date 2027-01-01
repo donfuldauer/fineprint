@@ -43,7 +43,7 @@ fn symbols(nodes: &[CostAST]) -> impl Iterator<Item = ManaSymbol> + '_ {
     fn visit<'a>(node: &'a CostAST, top: bool, out: &mut Vec<&'a [ManaSymbol]>) {
         match node {
             CostAST::PayMana { mana } if top => out.push(mana.symbols()),
-            CostAST::Waterbend { mana } => out.push(mana.symbols()),
+            CostAST::Waterbend { mana, .. } => out.push(mana.symbols()),
             CostAST::Composite { costs } => {
                 costs.iter().for_each(|cost| visit(cost, false, out));
             }
@@ -288,7 +288,7 @@ fn announce_waterbend(
     answers: &mut std::slice::Iter<'_, u32>,
 ) -> Option<u64> {
     match node {
-        CostAST::Waterbend { mana }
+        CostAST::Waterbend { mana, .. }
             if mana
                 .symbols()
                 .iter()
@@ -651,7 +651,9 @@ impl World {
         modes: &[u32],
         costs: &CostChoice,
     ) -> Vec<CostAST> {
-        self.payable_with_life(req.caster, self.added_nodes(req, modes, costs))
+        let mut nodes = self.added_nodes(req, modes, costs);
+        nodes.extend(self.increases_for_life(req));
+        self.payable_with_life(req.caster, nodes)
     }
 
     fn added_nodes(&self, req: &CastRequest, modes: &[u32], costs: &CostChoice) -> Vec<CostAST> {
@@ -908,7 +910,9 @@ impl World {
     pub(super) fn x_capacity(&self, p: PlayerId, nodes: &[CostAST]) -> u64 {
         let mut n = self.available_pool(p, None).len();
         if has_waterbend(nodes) {
-            n += self.waterbend_tappers(p).len();
+            n += self
+                .waterbend_tappers(p, crate::keywords::creatures_pay(nodes))
+                .len();
         }
         n as u64
     }

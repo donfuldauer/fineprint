@@ -544,6 +544,9 @@ pub enum CostAST {
     Waterbend {
         /// The mana part.
         mana: ManaCostDSL,
+        /// JSON `creaturesOnly`: true. Untapped creatures of the payer can be tapped rather than
+        /// pay for any of the mana, but artifacts can't, and paying doesn't waterbend.
+        creatures_only: bool,
     },
     /// `LOYALTY{delta}`.
     Loyalty {
@@ -1051,6 +1054,10 @@ impl FromJson for CostAST {
             },
             "WATERBEND" => CostAST::Waterbend {
                 mana: mana_of(o.req("mana")?)?,
+                creatures_only: match super::common::opt_bool(&mut o, "creaturesOnly")? {
+                    Some(false) => return Err("creaturesOnly is true or absent".into()),
+                    given => given.is_some(),
+                },
             },
             "LOYALTY" => CostAST::Loyalty {
                 delta: value_req(&mut o, "delta")?,
@@ -1093,8 +1100,13 @@ impl Members for CostAST {
                 m.serialize_entry("exile", &false)?;
                 m.serialize_entry("count", count)
             }
-            CostAST::PayMana { mana } | CostAST::Waterbend { mana } => {
-                m.serialize_entry("mana", mana)
+            CostAST::PayMana { mana } => m.serialize_entry("mana", mana),
+            CostAST::Waterbend {
+                mana,
+                creatures_only,
+            } => {
+                m.serialize_entry("mana", mana)?;
+                put_opt(m, "creaturesOnly", creatures_only.then_some(&true))
             }
             CostAST::PayLife { amount } | CostAST::PayEnergy { amount } => {
                 m.serialize_entry("amount", amount)

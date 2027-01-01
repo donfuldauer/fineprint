@@ -898,6 +898,7 @@ fn req_dsl_014_duplicates_only_within_one_call() {
 fn waterbend(text: &str) -> CostAST {
     CostAST::Waterbend {
         mana: ManaCostDSL::parse(text).expect("mana"),
+        creatures_only: false,
     }
 }
 

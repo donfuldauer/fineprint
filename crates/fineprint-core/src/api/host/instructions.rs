@@ -49,6 +49,8 @@ pub(super) struct Hooks {
     pub(super) assembling_entry: bool,
     /// What follows the entries of the batch that is being carried out.
     pub(super) entered_then: Vec<super::replacement::EntryFollowup>,
+    /// What follows a life total that was replaced (CR 614.6).
+    pub(super) life_saved: Vec<super::replacement::EntryFollowup>,
     // Only while a MOVE emits its own batch. Restored even when a choice
     // interrupts planning, so no seed survives into a checkpoint.
     pub(super) entering: Option<MoveEntry>,
@@ -144,7 +146,7 @@ pub(super) struct Hooks {
     pub(super) open_zones: Vec<(super::open_zones::OpenZone, ExpiryHook)>,
 }
 
-crate::rename::rename_ids!(Hooks { former_controllers, storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, emerging, token_copies, shields, returns, due, grants, open_zones, playing_land, restart_keeps, entered_then, shown_on_draw } keep { resolved_names, assembling_entry, counter_actor, tap_actor, teamwork, counter_cost, discard_actor, activation_paid, paying_life, library_touched, kept_mana, set_aside, token_id, scry_replaced, copies_held });
+crate::rename::rename_ids!(Hooks { former_controllers, storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, emerging, token_copies, shields, returns, due, grants, open_zones, playing_land, restart_keeps, entered_then, life_saved, shown_on_draw } keep { resolved_names, assembling_entry, counter_actor, tap_actor, teamwork, counter_cost, discard_actor, activation_paid, paying_life, library_touched, kept_mana, set_aside, token_id, scry_replaced, copies_held });
 
 pub(super) use crate::interp::moved_key;
 
@@ -583,6 +585,7 @@ impl World {
         if installed(self) != before {
             self.refresh_statics(&[])?;
         }
+        self.after_life_saved(choices)?;
         // CR 702.145c, 702.145d. Immediately, before the next instruction.
         self.apply_daybound(choices)?;
         // CR 506.4. A later instruction can give the lost card type back.

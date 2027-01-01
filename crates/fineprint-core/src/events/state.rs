@@ -337,13 +337,38 @@ pub struct EventState {
     /// Whether a number that leaves the 64-bit range stays at its end instead of failing. Set
     /// before every live execution, so it is not game state and is never encoded.
     saturates: bool,
+    /// The players whose life total became a number instead of falling to 0 or less in the batch
+    /// that is running, and since [`EventState::take_life_saved`]. Never encoded, as `saturated`.
+    life_kept: BTreeSet<PlayerId>,
+    life_saved: BTreeSet<PlayerId>,
     /// Whether that happened since [`EventState::take_saturated`]. Read right after the execution.
     saturated: bool,
 }
 
-crate::rename::rename_ids!(EventState { markers, log, other_cards, locked_counters } keep { history, phase, step, empty_library_draws, damage_counters_deferred, all_wither, infected, saturates, saturated, bottom_draws });
+crate::rename::rename_ids!(EventState { markers, log, other_cards, locked_counters } keep { history, phase, step, empty_library_draws, damage_counters_deferred, all_wither, infected, saturates, saturated, bottom_draws, life_kept, life_saved });
 
 impl EventState {
+    /// A batch starts. Its losses of life are simultaneous.
+    pub(crate) fn begin_losses(&mut self) {
+        self.life_kept.clear();
+    }
+
+    /// Whether the life total of `player` was replaced in this batch.
+    pub(crate) fn life_kept(&self, player: PlayerId) -> bool {
+        self.life_kept.contains(&player)
+    }
+
+    pub(crate) fn keep_life(&mut self, player: PlayerId) {
+        self.life_kept.insert(player);
+        self.life_saved.insert(player);
+    }
+
+    /// The players whose life total was replaced since the last call.
+    pub(crate) fn take_life_saved(&mut self) -> BTreeSet<PlayerId> {
+        self.life_kept.clear();
+        std::mem::take(&mut self.life_saved)
+    }
+
     /// Leaves the counters of CR 120.3b, 120.3d and 120.3g to the caller, which proposes them
     /// to the replacement effects that modify the results of damage (CR 120.4c).
     pub(crate) fn defer_damage_counters(&mut self) {

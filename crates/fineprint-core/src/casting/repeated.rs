@@ -54,7 +54,7 @@ pub(crate) fn repeated_cost(cost: &[CostAST], times: u64) -> Option<Vec<CostAST>
     for item in cost {
         let mut whole = item.clone();
         match &mut whole {
-            CostAST::PayMana { mana } | CostAST::Waterbend { mana } => {
+            CostAST::PayMana { mana } | CostAST::Waterbend { mana, .. } => {
                 *mana = mana_times(mana, times)?;
             }
             CostAST::PayLife { amount }

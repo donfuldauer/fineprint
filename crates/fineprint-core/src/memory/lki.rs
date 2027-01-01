@@ -41,6 +41,11 @@ pub trait CharacteristicsProvider {
         let _ = (player, life);
         None
     }
+    /// What the life total of `player` becomes instead of falling to 0 or less (CR 614.1a).
+    fn life_instead(&self, player: PlayerId) -> Option<i64> {
+        let _ = player;
+        None
+    }
     /// The fully evaluated characteristics of `id` as of now (CR 608.2h); `None` means unknown.
     fn characteristics(&self, id: ObjectId) -> Option<Characteristics>;
 

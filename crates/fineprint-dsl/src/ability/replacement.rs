@@ -114,6 +114,8 @@ pub enum ReplacementOp {
         gains_this_turn: Vec<super::AbilityAST>,
         /// `Some(true)`: it is a copy until end of turn only (JSON `thisTurn`).
         this_turn: Option<bool>,
+        /// `Some(true)`: it is a copy only until it is turned face down (JSON `untilFaceDown`).
+        until_face_down: Option<bool>,
         /// More exceptions, if the entering object itself meets a condition as it enters (JSON
         /// `exceptIf`: `{"if", "except"}`, CR 707.9).
         except_if: Option<Box<(crate::expr::PredicateAST, BTreeMap<String, Value>)>>,
@@ -341,12 +343,18 @@ impl ReplacementOp {
                 copy_counters,
                 gains_this_turn,
                 this_turn,
+                until_face_down,
                 except_if,
                 ..
             } => {
                 use crate::expr::{ObjectSelectorAST, Zone};
                 if *copy_counters == Some(false) || *this_turn == Some(false) {
                     return Err("copyCounters and thisTurn are true or absent".into());
+                }
+                if *until_face_down == Some(false)
+                    || until_face_down.is_some() && this_turn.is_some()
+                {
+                    return Err("untilFaceDown is true or absent, and not with thisTurn".into());
                 }
                 if conditional
                     .iter()
@@ -493,6 +501,7 @@ impl FromJson for ReplacementOp {
                         None => Vec::new(),
                     },
                     this_turn: opt_bool(&mut o, "thisTurn")?,
+                    until_face_down: opt_bool(&mut o, "untilFaceDown")?,
                     except_if: match o.opt("exceptIf")? {
                         Some(v) => {
                             let mut more = Obj::new(v, "COPY_ENTRY exceptIf")?;
@@ -563,6 +572,7 @@ impl Members for ReplacementOp {
                 copy_counters,
                 gains_this_turn,
                 this_turn,
+                until_face_down,
                 except_if,
             } => {
                 m.serialize_entry("selector", selector)?;
@@ -580,6 +590,7 @@ impl Members for ReplacementOp {
                     m.serialize_entry("gainsThisTurn", gains_this_turn)?;
                 }
                 put_opt(m, "thisTurn", this_turn.as_ref())?;
+                put_opt(m, "untilFaceDown", until_face_down.as_ref())?;
                 let more = except_if
                     .as_deref()
                     .map(|(when, except)| serde_json::json!({"if":when,"except":except}));

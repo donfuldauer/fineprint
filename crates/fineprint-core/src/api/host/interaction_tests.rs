@@ -151,7 +151,7 @@ fn req_api_002_live_costs_and_queries() {
     let untap = CostAction::Untap;
     assert_eq!(w.eligible(P1, source, &untap, None), vec![source]);
     w.apply(P1, source, &untap, &[source]).expect("untap");
-    assert_eq!(w.waterbend_tappers(P1), vec![source]);
+    assert_eq!(w.waterbend_tappers(P1, false), vec![source]);
     assert!(w.foods(P1).is_empty());
     w.apply(P1, source, &CostAction::Tap, &[source])
         .expect("tap");

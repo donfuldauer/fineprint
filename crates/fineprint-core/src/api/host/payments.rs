@@ -3734,6 +3734,12 @@ impl World {
     // CR 702.41a-b, 601.2f. Compute after placement for the locked cost and
     // separately for the menu preview. Each instance is a distinct reduction.
     pub(super) fn spell_stages(&self, req: &CastRequest, source: ObjectId) -> CostStages {
+        let stages = self.priced_stages(req, source);
+        self.without_life_increases(req.caster, stages)
+    }
+
+    /// [`World::spell_stages`] with the mana that can be paid with life among the increases.
+    fn priced_stages(&self, req: &CastRequest, source: ObjectId) -> CostStages {
         use fineprint_base::ids::{EffectId, Timestamp};
         let mut stages = self.applicable_stages(req, source);
         // CR 601.2f. Before the announcement the permission is looked up, then it is known.
@@ -4296,7 +4302,8 @@ impl World {
         } else {
             // CR 107.6. A source that untaps for the cost can be tapped again.
             let untaps = self.request_symbols(req).is_some_and(|own| own.untaps());
-            let tappers = self.waterbend_tappers(player).len() as u64;
+            let only = crate::keywords::creatures_pay(total.other());
+            let tappers = self.waterbend_tappers(player, only).len() as u64;
             waterbend
                 .generic
                 .min(tappers.saturating_add(u64::from(untaps)))
@@ -4667,7 +4674,10 @@ impl World {
                         .map_or(0, |view| view.mana_value.max(0));
                     let mana = fineprint_dsl::mana::ManaCostDSL::parse(&format!("{{{value}}}"));
                     return mana
-                        .map(|mana| CostAST::Waterbend { mana })
+                        .map(|mana| CostAST::Waterbend {
+                            mana,
+                            creatures_only: false,
+                        })
                         .into_iter()
                         .collect();
                 }
@@ -6504,7 +6514,7 @@ impl CostHost for World {
             .and_then(|o| u64::try_from(o.mana_value).ok())
             .unwrap_or_default()
     }
-    fn waterbend_tappers(&self, p: PlayerId) -> Vec<ObjectId> {
+    fn waterbend_tappers(&self, p: PlayerId, creatures: bool) -> Vec<ObjectId> {
         self.permanents
             .ids()
             .into_iter()
@@ -6515,7 +6525,7 @@ impl CostHost for World {
                         && o.characteristics
                             .card_types
                             .iter()
-                            .any(|s| matches!(s.as_str(), "Creature" | "Artifact"))
+                            .any(|s| s == "Creature" || !creatures && s == "Artifact")
                 })
             })
             .collect()
@@ -7522,7 +7532,11 @@ impl World {
             *life = life.saturating_add(n);
         }
         // CR 701.67c. Paying a waterbend cost waterbends, however it is paid.
-        if matches!(item, CostAST::Waterbend { .. }) {
+        if let CostAST::Waterbend {
+            creatures_only: false,
+            ..
+        } = item
+        {
             use crate::effects::{KeywordAction, StateHost};
             self.note_keyword_action(KeywordAction::Waterbended { player: p })?;
         }

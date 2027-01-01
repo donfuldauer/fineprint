@@ -856,7 +856,7 @@ impl Reads<'_> {
     fn cost(&self, c: &CostAST) -> bool {
         match c {
             CostAST::PayMana { mana: _ }
-            | CostAST::Waterbend { mana: _ }
+            | CostAST::Waterbend { .. }
             | CostAST::TapSource
             | CostAST::UntapSource
             | CostAST::ExertSource

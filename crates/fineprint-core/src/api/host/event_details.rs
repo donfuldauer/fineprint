@@ -652,6 +652,9 @@ pub(super) fn detail_fault(kind: EventKind, key: &str, value: &FilterValue) -> b
             K::ZoneChange | K::LeavesBattlefield | K::Dies | K::Exiled | K::Discarded => !test,
             _ => true,
         },
+        super::triggers::CAUSED_BY_ENTRY => {
+            value != &FilterValue::Bool(true) || kind != K::Triggered
+        }
         "bySource" => !test || kind != K::BecameTarget,
         "byKeyword" => !matches!(value, FilterValue::Name(_)) || kind != K::BecameTarget,
         "formerObject" => !test || kind != K::Enters,

@@ -925,9 +925,11 @@ impl World {
         let life_rule = |p, delta| snap.life_prohibited(p, delta);
         let loss_rule = |p, amount| snap.loss_from_damage(p, amount);
         let floor_rule = |p, life| snap.damage_floor(p, life);
+        let life_instead = |p| Some(snap.saving_life(p)?.0);
         let provider = LayeredProvider::new(snap.game.effects(), &env)
             .with_life_rule(&life_rule)
             .with_floor_rule(&floor_rule)
+            .with_life_instead(&life_instead)
             .with_loss_rule(&loss_rule);
         // CR 120.4c. `apply_damage_results` puts these counters through the live replacements.
         self.events.defer_damage_counters();
@@ -943,6 +945,11 @@ impl World {
             provider: &provider,
         };
         let result = f(&mut ctx);
+        for player in self.events.take_life_saved() {
+            if let Some((_, then)) = snap.saving_life(player) {
+                self.play.hooks.life_saved.push(then);
+            }
+        }
         self.report_saturation();
         result
     }
@@ -1477,6 +1484,7 @@ impl World {
         if self.game_over.is_some() {
             return Ok(idle_sba());
         }
+        self.after_life_saved(choices)?;
         if self.format.players.range_of_influence.is_some()
             || !self.format.players.seat_ranges.is_empty()
         {
@@ -2660,6 +2668,8 @@ mod feat_77_tests;
 mod feat_78_tests;
 #[cfg(test)]
 mod feat_7_tests;
+#[cfg(test)]
+mod feat_83_tests;
 #[cfg(test)]
 mod feat_8_tests;
 #[cfg(test)]

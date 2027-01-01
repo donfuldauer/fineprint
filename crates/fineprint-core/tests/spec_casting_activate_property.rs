@@ -109,6 +109,7 @@ fn gen_node(g: &mut Gen, depth: u32, allow_library: bool) -> CostAST {
         14 => CostAST::Forage,
         15 => CostAST::Waterbend {
             mana: mana(g.pick(&["{1}", "{2}", "{1}{U}", "{0}"])),
+            creatures_only: false,
         },
         16 => CostAST::Loyalty {
             delta: gen_amount(g),

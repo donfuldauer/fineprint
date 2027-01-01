@@ -176,7 +176,7 @@ pub(crate) use instance::{ALL_KEYWORDS, check_instance, normalized};
 pub(crate) use mana_cost::{check_granted, mana_cost_param, with_card_cost};
 pub use payment::{
     MethodUse, PAYMENT_IDS, PaymentMethod, PaymentMethodError, Pays, apply_assist, apply_method,
-    method_offer, methods_of, register_payment, waterbend_portion,
+    creatures_pay, method_offer, methods_of, register_payment, waterbend_portion,
 };
 pub(crate) use triggers::is_evolve;
 pub use triggers::{TRIGGER_IDS, register_triggers};

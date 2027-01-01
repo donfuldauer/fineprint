@@ -1415,7 +1415,9 @@ impl World {
             Self::list_mana_cost(&mut a);
             a
         };
-        marked.into_iter().map(listed).collect()
+        let mut listed = marked.into_iter().map(listed).collect();
+        self.add_payments_with_life(id, &mut listed);
+        listed
     }
 
     /// CR 118.8, 605.1a. Puts what rules make the mana ability `a` of `id` cost besides mana into

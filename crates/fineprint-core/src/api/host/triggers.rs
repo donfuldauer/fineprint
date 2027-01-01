@@ -322,6 +322,16 @@ fn matcher_context(w: &World, r: &TriggerRegistration) -> EvalContext {
 pub(super) const CAUSED_BY: &str = "causedBy";
 /// The same among the bindings of a waiting trigger.
 const OWN_CAUSE: &str = "$causedBySource";
+/// The filter of TRIGGERED: a permanent that entered made the ability trigger.
+pub(super) const CAUSED_BY_ENTRY: &str = "causedByEntry";
+/// The same among the bindings of a waiting trigger.
+const ENTRY_CAUSE: &str = "$causedByEntry";
+
+/// CR 603.2. Whether the ability of `t` triggered because a permanent entered.
+fn entry_cause(t: &crate::triggers::WaitingTrigger, events: &[TriggerEvent]) -> bool {
+    let mut made = t.event_indices.iter().filter_map(|&at| events.get(at));
+    made.any(|event| (event.kinds).contains(&fineprint_dsl::ability::EventKind::Enters))
+}
 
 /// CR 603.2. Whether the ability of `t` triggered because its source attacked or entered.
 fn own_cause(t: &crate::triggers::WaitingTrigger, events: &[TriggerEvent]) -> Option<EventField> {
@@ -2004,7 +2014,7 @@ impl World {
         self.designation_events(before, events);
         let mut modifier_rules = [None, None];
         let mut interruption = None;
-        let (waiting, states) = detect_in_scope(
+        let (mut waiting, states) = detect_in_scope(
             &Views {
                 before,
                 after: self,
@@ -2056,6 +2066,12 @@ impl World {
             return Err(error);
         }
         self.memories = memory;
+        if self.asks_for(&[CAUSED_BY_ENTRY]) {
+            for t in waiting.iter_mut().filter(|t| entry_cause(t, events)) {
+                let yes = fineprint_dsl::ability::FilterValue::Bool(true);
+                (t.bindings).insert(ENTRY_CAUSE.into(), EventField::Value(yes));
+            }
+        }
         self.fire_delayed(before, &waiting);
         let causes = self.asks_for(&[CAUSED_BY]);
         // CR 603.10a. Snapshot a departing source's ability before the
@@ -3745,16 +3761,21 @@ impl World {
     }
 
     /// CR 603.2, 603.3b. The ability that is on the stack as `id` triggered because its source
-    /// attacked or entered.
+    /// attacked or entered, or because a permanent entered.
     fn own_trigger(&mut self, t: &PendingTrigger, id: ObjectId) -> Result<(), Interrupt> {
-        let (Some(cause), Some(source)) = (t.bindings.get(OWN_CAUSE), t.source) else {
+        let (own, entry) = (t.bindings.get(OWN_CAUSE), t.bindings.get(ENTRY_CAUSE));
+        let Some(source) = t.source.filter(|_| own.is_some() || entry.is_some()) else {
             return Ok(());
         };
-        let event = TriggerEvent::new(vec![fineprint_dsl::ability::EventKind::Triggered])
+        let mut event = TriggerEvent::new(vec![fineprint_dsl::ability::EventKind::Triggered])
             .with_object(Some(source), Some(source))
             .with_field("controller", EventField::Player(t.controller))
-            .with_field("stackAbility", EventField::Object(id))
-            .with_field(CAUSED_BY, cause.clone());
+            .with_field("stackAbility", EventField::Object(id));
+        for (key, cause) in [(CAUSED_BY, own), (CAUSED_BY_ENTRY, entry)] {
+            if let Some(cause) = cause {
+                event = event.with_field(key, cause.clone());
+            }
+        }
         self.detect_events(&[event])
     }
 
@@ -4016,7 +4037,7 @@ impl World {
                 continue;
             }
             // CR 603.3d. It triggered all the same. The new id names nothing on the stack.
-            if removed.trigger.bindings.contains_key(OWN_CAUSE) {
+            if (removed.trigger.bindings.keys()).any(|k| k == OWN_CAUSE || k == ENTRY_CAUSE) {
                 let id = self.ids.issue().map_err(|e| failure(e.to_string()))?;
                 self.own_trigger(&removed.trigger, id)?;
             }

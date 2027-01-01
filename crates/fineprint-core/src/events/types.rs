@@ -709,6 +709,12 @@ impl EventInstance {
         &self.event
     }
 
+    /// The same instance as `event`.
+    pub(super) fn with_event(mut self, event: GameEvent) -> EventInstance {
+        self.event = event;
+        self
+    }
+
     /// Names the object of a zone change `to`; any other event stays as it is.
     pub(super) fn rename_moved(&mut self, to: ObjectId) {
         if let GameEvent::ZoneChange { object, .. } = &mut self.event {
@@ -823,6 +829,12 @@ pub enum Outcome {
         /// The life that the player lost.
         lost: i64,
     },
+    /// The life total became a number instead of falling to 0 or less (CR 614.1a). The executed
+    /// event has the real change.
+    LifeBecame {
+        /// What the life total changed by.
+        delta: i64,
+    },
     /// More damage was dealt to a permanent than was lethal for the creature, or than the
     /// loyalty or defense that was left (CR 120.6, 702.2c).
     ExcessDamage {
@@ -841,6 +853,7 @@ impl crate::rename::Rename for Outcome {
             | Self::TurnBegan { turn: _ }
             | Self::Applied
             | Self::DamageWithLifeLoss { lost: _ }
+            | Self::LifeBecame { delta: _ }
             | Self::ExcessDamage { excess: _ }
             | Self::DamageWithoutLifeLoss => (),
         }
@@ -877,6 +890,7 @@ impl CanonicalEncode for Outcome {
             Outcome::Applied
             | Outcome::DamageWithoutLifeLoss
             | Outcome::DamageWithLifeLoss { .. }
+            | Outcome::LifeBecame { .. }
             | Outcome::ExcessDamage { .. } => put_variant(out, 5),
         }
     }
