@@ -805,7 +805,7 @@ impl HeartbeatHost for World {
                     // the heartbeat checks state-based actions.
                     let trial = self
                         .trial_state()
-                        .enter_land(*object, player, *face_index)
+                        .enter_land(*object, player, *face_index, &BTreeMap::new())
                         .map_err(interrupt)?;
                     self.smoke_action = None;
                     self.accept_trial(trial);

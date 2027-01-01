@@ -64,7 +64,11 @@ pub(super) struct Names(
 impl Names {
     pub(super) fn index(records: &[NormalizedCardRecord]) -> Self {
         let mut names = Self::default();
-        for r in records {
+        // A name that a playtest card shares with a card of some format means the latter.
+        let legal = |r: &NormalizedCardRecord| r.legalities.values().any(|l| l != "not_legal");
+        let mut known = BTreeSet::new();
+        let (first, last): (Vec<_>, Vec<_>) = records.iter().partition(|r| legal(r));
+        for r in first.into_iter().chain(last) {
             // A token or art insert sharing a face name with a physical
             // card is not a second candidate for a named card.
             if matches!(
@@ -79,6 +83,11 @@ impl Names {
                 let translated = crate::import::terms::rules_text(name, "");
                 let keys = [name.to_ascii_lowercase(), translated.to_ascii_lowercase()];
                 for key in keys.into_iter().collect::<BTreeSet<_>>() {
+                    if legal(r) {
+                        known.insert(key.clone());
+                    } else if known.contains(&key) {
+                        continue;
+                    }
                     names
                         .0
                         .entry(key)
@@ -271,6 +280,10 @@ impl Names {
         }
         let mut found = false;
         let mut value = serde_json::to_value(&line.ast).ok()?;
+        // "It" is the card that was just made, not the source.
+        if printed.to_ascii_lowercase().contains("exile it") && exiles_source_after(&value) {
+            return None;
+        }
         let mut work = vec![&mut value];
         while let Some(item) = work.pop() {
             match item {
@@ -384,6 +397,27 @@ impl Names {
             report.retain(|name| !linked.contains(name.to_ascii_lowercase().as_str()));
         }
         Some(())
+    }
+}
+
+/// Whether an instruction after one that makes a card exiles the source.
+fn exiles_source_after(value: &Value) -> bool {
+    match value {
+        Value::Array(items) => {
+            items.windows(2).any(|pair| {
+                let kind = pair[0]["params"]["kind"].as_str();
+                pair[0]["id"] == "native.digital"
+                    && matches!(
+                        kind,
+                        Some("DRAFT" | "CONJURE" | "CONJURE_FROM_BOOK" | "SEEK")
+                    )
+                    && pair[1]["op"] == "MOVE"
+                    && pair[1]["toZone"] == "EXILE"
+                    && pair[1]["objects"] == json!({"ref":"SELF"})
+            }) || items.iter().any(exiles_source_after)
+        }
+        Value::Object(fields) => fields.values().any(exiles_source_after),
+        _ => false,
     }
 }
 
@@ -1584,8 +1618,22 @@ mod tests {
             text["effect"][0]["params"]["pool"],
             json!([entry.card_def_id])
         );
+        // "It" is the drafted card, which the words alone don't exile.
+        let mut exiled = input.clone();
+        exiled.faces[0].rules_text =
+            Some("Draft a card from Synthetic Seeker's spellbook, then exile it.".into());
+        assert!(!parser.with_catalog(&records).parse(&exiled).fully_parsed());
         insert.layout = "normal".into();
-        assert_eq!(parser.load_spellbooks(&valid, &[input, entry, insert]), 0);
+        let mut records = [input.clone(), insert, entry];
+        assert_eq!(parser.load_spellbooks(&valid, &records), 0);
+        // A card that no format allows doesn't take the name of one that a format allows.
+        for (at, loaded) in [(2, 1), (1, 0)] {
+            records[at].legalities = BTreeMap::from([("test".into(), "legal".into())]);
+            assert_eq!(parser.load_spellbooks(&valid, &records), loaded);
+            records.reverse();
+            assert_eq!(parser.load_spellbooks(&valid, &records), loaded);
+            records.reverse();
+        }
     }
 
     /// REQ-ING-006, REQ-FMT-004. The book belongs to the granting card.

@@ -2694,6 +2694,8 @@ mod feat_86_tests;
 #[cfg(test)]
 mod feat_88_tests;
 #[cfg(test)]
+mod feat_89_tests;
+#[cfg(test)]
 mod feat_8_tests;
 #[cfg(test)]
 mod feat_9_tests;

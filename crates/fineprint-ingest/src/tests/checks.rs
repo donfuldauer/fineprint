@@ -492,6 +492,45 @@ fn req_ing_010_aura_restrictions() {
     }
 }
 
+/// REQ-FMT-004, REQ-ING-010a. CR 614.12. A permanent can make a card as it enters.
+#[test]
+fn cards_made_on_entry_are_in_the_scenario() {
+    use fineprint_core::api::{IRulesEngine, RulesEngine};
+    let other = vanilla();
+    let catalog = BTreeMap::from([(other.card_def_id.clone(), other.clone())]);
+    for kind in ["Land", "Artifact"] {
+        let mut subject = CardDefinitionDSL::from_json(include_bytes!(
+            "../../../../tests/fixtures/cards/layouts/digital_draft.json"
+        ))
+        .unwrap();
+        let face = &mut subject.faces[0];
+        face.card_types = vec![kind.into()];
+        if kind == "Land" {
+            face.mana_cost = None;
+        }
+        face.abilities = vec![
+            serde_json::from_value(json!({
+                "kind":"REPLACEMENT","abilityId":"enters",
+                "match":{"event":"ENTERS","affected":{"ref":"SELF"}},
+                "replaceWith":[{"op":"INSTEAD","instructions":[
+                    {"op":"FOLLOW_MOVE","bind":"$d","body":[
+                        {"op":"NATIVE_EFFECT","id":"native.digital","version":1,"params":{
+                            "kind":"DRAFT","spellbook":"book","pool":[other.card_def_id]}},
+                        {"op":"MOVE","objects":{"ref":"BOUND","var":"$d"},"toZone":"EXILE",
+                            "faceDown":true}]}]}]
+            }))
+            .unwrap(),
+        ];
+        let subject = subject.seal().unwrap();
+        run_with_catalog(&subject, &catalog).unwrap();
+        let mut engine = RulesEngine::new();
+        let report = engine.register_card_definitions(vec![subject.clone(), other.clone()]);
+        assert!(report.rejected.is_empty(), "{report:?}");
+        let status = engine.card_definition(&subject.card_def_id).unwrap();
+        assert_eq!(status.support_status, subject.support_status, "{kind}");
+    }
+}
+
 /// REQ-FMT-004, REQ-ING-010a. Dependencies are pinned even in repeated and
 /// optional actions, with no extra copies of the subject used as substitutes.
 #[test]

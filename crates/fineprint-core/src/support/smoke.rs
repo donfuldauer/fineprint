@@ -1721,7 +1721,7 @@ fn check_face_with(
             events: Default::default(),
             replacements: Default::default(),
         }
-        .enter_land(object, player, face_index)?;
+        .enter_land(object, player, face_index, catalog)?;
         if preview {
             // A land can grant itself a basic land type and its intrinsic
             // mana ability as soon as it enters.

@@ -656,11 +656,20 @@ impl Views<'_> {
                 let Some(o) = w.zones.object(source) else {
                     continue;
                 };
-                if o.face_down {
+                // CR 406.3. A card exiled face down has only the abilities that effects gave it.
+                if o.face_down && zone != ZoneId::Exile {
                     continue;
                 }
                 let granted = w.graveyard_view(source);
-                for ability in scan.combat_triggers(w, source, granted.as_ref()) {
+                if o.face_down && granted.is_none() {
+                    continue;
+                }
+                let mut triggers = scan.combat_triggers(w, source, granted.as_ref());
+                if o.face_down {
+                    let printed = TriggerScan::default().combat_triggers(w, source, None);
+                    triggers.retain(|a| !printed.contains(a));
+                }
+                for ability in triggers {
                     let active = ability.base.functions_in.as_ref().map_or_else(
                         || {
                             w.play.variants.is_active(source)
