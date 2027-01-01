@@ -231,7 +231,7 @@ fn req_event_001_creature_wins_a_fight() {
         "trigger":won(json!({"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"})),"effect":draw}]);
     assert!(!refused("Creature", watch.clone()));
     let mut wrong = watch.clone();
-    wrong[0]["trigger"]["event"]["filters"] = json!({"winner":true});
+    wrong[0]["trigger"]["event"]["filters"] = json!({"revealed":true});
     assert!(refused("Creature", wrong));
     // Own power, the other's power, and the cards that one spell draws.
     for (own, other, drawn, watched) in [(3, 1, 1, 1), (1, 3, 0, 1), (2, 2, 0, 0), (1, 1, 0, 0)] {
