@@ -131,6 +131,8 @@ struct World {
     smoke_action: Option<ChoiceResponse>,
     smoke_layout: bool,
     trial_control: Option<bool>,
+    /// Whether a generated scenario runs, not one of a client.
+    generated: bool,
     game: GameState,
     zones: Zones,
     ids: IdGenerator<ObjectId>,
@@ -769,7 +771,12 @@ impl HeartbeatHost for World {
                 "resolving the top object of the stack (lands with the resolution unit)",
             )));
         };
-        let trial = self.trial_state().resolve(control).map_err(interrupt)?;
+        let run = if self.generated {
+            crate::api::TrialRun::Generated
+        } else {
+            crate::api::TrialRun::Client
+        };
+        let trial = self.trial_state().replay(control, run).map_err(interrupt)?;
         self.accept_trial(trial);
         Ok(())
     }
@@ -798,7 +805,7 @@ impl HeartbeatHost for World {
                     // the heartbeat checks state-based actions.
                     let trial = self
                         .trial_state()
-                        .enter_land(*object, player, *face_index)
+                        .enter_land(*object, player, *face_index, &BTreeMap::new())
                         .map_err(interrupt)?;
                     self.smoke_action = None;
                     self.accept_trial(trial);
@@ -1310,6 +1317,7 @@ impl StateHost {
             loop_draw: false,
             smoke_action,
             smoke_layout: setup.format == smoke::FORMAT || live.is_some(),
+            generated: trial.is_some(),
             trial_control: self
                 .trial_control
                 .or_else(|| trial.is_some().then_some(false)),

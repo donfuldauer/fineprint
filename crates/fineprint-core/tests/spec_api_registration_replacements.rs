@@ -117,9 +117,10 @@ fn req_event_001_a_granted_destruction_replacement_applies() {
 }
 
 /// REQ-ING-007, REQ-ING-008, CR 614.12: an entry replacement that a static ability grants is read
-/// only about the receiving object itself and without filters. Any other is reported.
+/// about the receiving object itself and about others. One about itself has no filters; with them it
+/// is reported.
 #[test]
-fn req_ing_008_a_granted_entry_replacement_is_refused() {
+fn req_ing_008_a_filtered_granted_entry_replacement_is_refused() {
     let charged = json!({"kind": "REPLACEMENT", "abilityId": "inner",
         "match": {"event": "ENTERS", "affected": itself()},
         "replaceWith": set(json!({"counterKind": "charge", "counterCount": 2}))});
@@ -128,9 +129,8 @@ fn req_ing_008_a_granted_entry_replacement_is_refused() {
     others["match"]["affected"] = creatures();
     let mut filtered = charged.clone();
     filtered["match"]["filters"] = json!({"from": "HAND"});
-    for bad in [others, filtered] {
-        refused(&granting(&bad), &["own", "REPLACEMENT ability inner"]);
-    }
+    refused(&granting(&filtered), &["own", "REPLACEMENT ability inner"]);
+    accepted(&granting(&others));
     accepted(&granting(&charged));
     accepted(&thing(json!([charged])));
 }

@@ -324,13 +324,24 @@ pub fn apply_assist(
     })
 }
 
+/// Whether a waterbend item of `items`, also inside COMPOSITE, can be paid for by tapping creatures
+/// but not artifacts (`creaturesOnly`).
+#[must_use]
+pub fn creatures_pay(items: &[CostAST]) -> bool {
+    items.iter().any(|item| match item {
+        CostAST::Composite { costs } => creatures_pay(costs),
+        CostAST::Waterbend { creatures_only, .. } => *creatures_only,
+        _ => false,
+    })
+}
+
 /// The mana of a waterbend cost item as a [`ManaComponent`] (REQ-DSL-014; CR 701.67a,
 /// 701.67b): the only mana [`PaymentMethod::Waterbend`] may pay, whatever other generic mana
 /// the total cost holds. `None` for any other cost node, and for a waterbend mana cost that
 /// needs choices this function can't make (`{X}`, hybrid or LifePaid symbols).
 #[must_use]
 pub fn waterbend_portion(item: &CostAST) -> Option<ManaComponent> {
-    let CostAST::Waterbend { mana } = item else {
+    let CostAST::Waterbend { mana, .. } = item else {
         return None;
     };
     match CostBasis::from_mana_cost(Some(mana), None, &[], Vec::new())

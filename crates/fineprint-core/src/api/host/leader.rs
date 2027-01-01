@@ -13,10 +13,12 @@ pub(crate) struct Command {
     pub(super) announcing: BTreeMap<ObjectId, CardId>,
     pub(super) on_stack: BTreeMap<ObjectId, (ObjectId, CardId)>,
     checked: BTreeMap<CardId, ObjectId>,
+    /// The colors chosen before the game for the leaders that ask for one, as masks.
+    pub(crate) colors: BTreeMap<CardId, u8>,
     pub(crate) damage: BTreeMap<PlayerId, BTreeMap<CardId, i64>>,
 }
 
-crate::rename::rename_ids!(Command { leaders, signatures, casts, announcing, on_stack, checked, damage } keep {});
+crate::rename::rename_ids!(Command { leaders, signatures, casts, announcing, on_stack, checked, colors, damage } keep {});
 impl Command {
     pub(in crate::api) fn select(
         &mut self,
@@ -25,6 +27,7 @@ impl Command {
         d: &DeckSubmission,
         id: &str,
         f: &FormatConfig,
+        color: Option<u8>,
     ) {
         if community::active(f)
             && let Some(pair) = d.command_zone.chunks_exact(2).find(|x| x[1] == id)
@@ -32,6 +35,9 @@ impl Command {
             self.signatures.insert(c, pair[0].clone());
         } else {
             self.leaders.insert(c, p);
+            if let Some(color) = color {
+                self.colors.insert(c, color);
+            }
         }
     }
     /// The new cards of a restarted game have no state-based offer behind them.
@@ -48,6 +54,10 @@ impl Command {
         self.casts.encode_canonical(out);
         self.checked.encode_canonical(out);
         self.damage.encode_canonical(out);
+        if !self.colors.is_empty() {
+            out.extend_from_slice(b"leader-colors");
+            self.colors.encode_canonical(out);
+        }
     }
 }
 /// The action of the rule of a card whose tax in the command zone is paid with life.

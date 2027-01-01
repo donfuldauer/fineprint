@@ -488,7 +488,12 @@ impl World {
             | "native.choice.guess"
             | "native.choice.offer"
             | "native.combat.exchange_blocks"
+            | "native.control.play_card"
             | "native.control.spell"
+            | "native.spell.cast_face_down"
+            | "native.spell.counter_if_destroys"
+            | "native.spell.delay"
+            | "native.spell.put_back"
             | "native.zone.exile_noted"
             | "native.zone.return_noted"
             | "native.zone.split_piles" => {

@@ -103,6 +103,8 @@ fn corpus(out: &Path) -> Result<(), String> {
         fs::write(dir.join(format!("{i}.json")), bytes).map_err(|e| e.to_string())?;
     }
     let deck = DeckSubmission {
+        leader_colors: Default::default(),
+        card_colors: Default::default(),
         sticker_sheets: Vec::new(),
         command_zone: Vec::new(),
         main,

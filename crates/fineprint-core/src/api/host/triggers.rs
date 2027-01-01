@@ -328,6 +328,16 @@ fn matcher_context(w: &World, r: &TriggerRegistration) -> EvalContext {
 pub(super) const CAUSED_BY: &str = "causedBy";
 /// The same among the bindings of a waiting trigger.
 const OWN_CAUSE: &str = "$causedBySource";
+/// The filter of TRIGGERED: a permanent that entered made the ability trigger.
+pub(super) const CAUSED_BY_ENTRY: &str = "causedByEntry";
+/// The same among the bindings of a waiting trigger.
+const ENTRY_CAUSE: &str = "$causedByEntry";
+
+/// CR 603.2. Whether the ability of `t` triggered because a permanent entered.
+fn entry_cause(t: &crate::triggers::WaitingTrigger, events: &[TriggerEvent]) -> bool {
+    let mut made = t.event_indices.iter().filter_map(|&at| events.get(at));
+    made.any(|event| (event.kinds).contains(&fineprint_dsl::ability::EventKind::Enters))
+}
 
 /// CR 603.2. Whether the ability of `t` triggered because its source attacked or entered.
 fn own_cause(t: &crate::triggers::WaitingTrigger, events: &[TriggerEvent]) -> Option<EventField> {
@@ -656,11 +666,20 @@ impl Views<'_> {
                 let Some(o) = w.zones.object(source) else {
                     continue;
                 };
-                if o.face_down {
+                // CR 406.3. A card exiled face down has only the abilities that effects gave it.
+                if o.face_down && zone != ZoneId::Exile {
                     continue;
                 }
                 let granted = w.graveyard_view(source);
-                for ability in scan.combat_triggers(w, source, granted.as_ref()) {
+                if o.face_down && granted.is_none() {
+                    continue;
+                }
+                let mut triggers = scan.combat_triggers(w, source, granted.as_ref());
+                if o.face_down {
+                    let printed = TriggerScan::default().combat_triggers(w, source, None);
+                    triggers.retain(|a| !printed.contains(a));
+                }
+                for ability in triggers {
                     let active = ability.base.functions_in.as_ref().map_or_else(
                         || {
                             w.play.variants.is_active(source)
@@ -1657,7 +1676,34 @@ impl World {
             })
             .collect();
         self.targeted_all(player, id, objects, players, true)?;
+        if groups.iter().any(|group| !group.is_empty()) {
+            self.targets_chosen(player, id, false)?;
+        }
         self.check_crime(player, groups)
+    }
+
+    /// CR 115.1, 115.7a. `player` chose targets for the spell or ability `by`. If an effect `changed`
+    /// them, the subject is the controller of that effect and `changedBy` its source.
+    pub(super) fn targets_chosen(
+        &mut self,
+        player: PlayerId,
+        by: ObjectId,
+        changed: bool,
+    ) -> Result<(), Interrupt> {
+        let kind = fineprint_dsl::ability::EventKind::TargetsChosen;
+        if !self.asks_for(&[kind.as_str()]) {
+            return Ok(());
+        }
+        let cause = self.play.hooks.current.as_ref().filter(|_| changed);
+        let player = cause.map_or(player, |ctx| ctx.controller);
+        let mut event = TriggerEvent::new(vec![kind])
+            .with_player(player)
+            .with_field("by", EventField::Object(by));
+        if let Some(source) = cause.and_then(|ctx| ctx.source) {
+            let source = EventField::Object(source);
+            event = event.with_field(crate::triggers::CHANGED_BY, source);
+        }
+        self.detect_events(&[event])
     }
 
     // CR 700.13. Announcing a spell or ability is a single crime even
@@ -2004,6 +2050,7 @@ impl World {
             }
         }
         self.end_at_events(before, events)?;
+        self.keep_outlasting(before, events)?;
         self.count_deeds(events);
         if self.count_turn_deeds(events) {
             self.refresh_counts()?;
@@ -2014,7 +2061,7 @@ impl World {
         self.designation_events(before, events);
         let mut modifier_rules = [None, None];
         let mut interruption = None;
-        let (waiting, states) = detect_in_scope(
+        let (mut waiting, states) = detect_in_scope(
             &Views {
                 before,
                 after: self,
@@ -2066,6 +2113,12 @@ impl World {
             return Err(error);
         }
         self.memories = memory;
+        if self.asks_for(&[CAUSED_BY_ENTRY]) {
+            for t in waiting.iter_mut().filter(|t| entry_cause(t, events)) {
+                let yes = fineprint_dsl::ability::FilterValue::Bool(true);
+                (t.bindings).insert(ENTRY_CAUSE.into(), EventField::Value(yes));
+            }
+        }
         self.fire_delayed(before, &waiting);
         let causes = self.asks_for(&[CAUSED_BY]);
         // CR 603.10a. Snapshot a departing source's ability before the
@@ -2225,6 +2278,7 @@ impl World {
     /// that moved no object, such as the start or end of a control or type effect.
     pub(super) fn refresh_counts(&mut self) -> Result<(), Interrupt> {
         self.sync_sticker_timestamps()?;
+        self.sync_color_words()?;
         let (game, skipped) =
             crate::layers::statics::recount(&Board::of(self).static_inputs()).map_err(failure)?;
         if let Some(game) = game {
@@ -2246,6 +2300,7 @@ impl World {
         if self.permanents.ids().into_iter().any(unstamped) {
             return Ok(());
         }
+        self.sync_color_words()?;
         let (game, skipped) =
             crate::layers::statics::refresh(&Board::of(self).static_inputs(), changed)
                 .map_err(failure)?;
@@ -2260,6 +2315,7 @@ impl World {
     /// out is left out alone and reported.
     pub(in crate::api) fn rebuild_statics(&mut self) -> Result<(), Interrupt> {
         self.sync_sticker_timestamps()?;
+        self.sync_color_words()?;
         let (game, skipped) =
             crate::layers::statics::rebuild(&Board::of(self).static_inputs(), false)
                 .map_err(failure)?;
@@ -3755,16 +3811,21 @@ impl World {
     }
 
     /// CR 603.2, 603.3b. The ability that is on the stack as `id` triggered because its source
-    /// attacked or entered.
+    /// attacked or entered, or because a permanent entered.
     fn own_trigger(&mut self, t: &PendingTrigger, id: ObjectId) -> Result<(), Interrupt> {
-        let (Some(cause), Some(source)) = (t.bindings.get(OWN_CAUSE), t.source) else {
+        let (own, entry) = (t.bindings.get(OWN_CAUSE), t.bindings.get(ENTRY_CAUSE));
+        let Some(source) = t.source.filter(|_| own.is_some() || entry.is_some()) else {
             return Ok(());
         };
-        let event = TriggerEvent::new(vec![fineprint_dsl::ability::EventKind::Triggered])
+        let mut event = TriggerEvent::new(vec![fineprint_dsl::ability::EventKind::Triggered])
             .with_object(Some(source), Some(source))
             .with_field("controller", EventField::Player(t.controller))
-            .with_field("stackAbility", EventField::Object(id))
-            .with_field(CAUSED_BY, cause.clone());
+            .with_field("stackAbility", EventField::Object(id));
+        for (key, cause) in [(CAUSED_BY, own), (CAUSED_BY_ENTRY, entry)] {
+            if let Some(cause) = cause {
+                event = event.with_field(key, cause.clone());
+            }
+        }
         self.detect_events(&[event])
     }
 
@@ -3783,6 +3844,31 @@ impl World {
         Ok(())
     }
 
+    /// The state-based actions after a fight have been performed: a creature that is still on the
+    /// battlefield has won against one that died. What waits once for a fight to be won waits no
+    /// longer, because only the fight that it was made for can be meant.
+    fn settle_fights(&mut self) -> Result<(), Interrupt> {
+        use fineprint_dsl::ability::EventKind;
+        let fights = std::mem::take(&mut self.play.fights);
+        let mut won = Vec::new();
+        for (a, b) in fights {
+            for (winner, loser) in [(a, b), (b, a)] {
+                if self.play.died.iter().any(|o| o.id == loser)
+                    && self.permanents.get(winner).is_some()
+                    && let Some(player) =
+                        crate::interp::InterpEnv::object(self, winner).and_then(|o| o.controller)
+                {
+                    won.push((player, Some(winner)));
+                }
+            }
+        }
+        if !won.is_empty() {
+            crate::effects::EffectHost::note_deeds(self, EventKind::WonFight, &won)?;
+        }
+        (self.play.hooks.flow.delayed).cancel_waiting_for(EventKind::WonFight);
+        Ok(())
+    }
+
     pub(super) fn stack_waiting(
         &mut self,
         apnap: &[PlayerId],
@@ -3795,6 +3881,7 @@ impl World {
             self.observe_batches(&self.clone())?;
             self.place_entry_lore(choices)?;
         }
+        self.settle_fights()?;
         self.check_state_triggers()?;
         if self.play.waiting.is_empty() && self.play.inherent.is_empty() {
             return Ok(TriggerPlacement::default());
@@ -4026,7 +4113,7 @@ impl World {
                 continue;
             }
             // CR 603.3d. It triggered all the same. The new id names nothing on the stack.
-            if removed.trigger.bindings.contains_key(OWN_CAUSE) {
+            if (removed.trigger.bindings.keys()).any(|k| k == OWN_CAUSE || k == ENTRY_CAUSE) {
                 let id = self.ids.issue().map_err(|e| failure(e.to_string()))?;
                 self.own_trigger(&removed.trigger, id)?;
             }

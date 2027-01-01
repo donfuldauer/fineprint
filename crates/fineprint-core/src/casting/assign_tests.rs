@@ -406,6 +406,7 @@ fn some_cost(below: &mut dyn FnMut(u64) -> u64, nested: bool) -> CostAST {
         },
         17 => CostAST::Waterbend {
             mana: ManaCostDSL::parse(["{1}", "{2}"][usize::from(below(2) == 0)]).expect("mana"),
+            creatures_only: false,
         },
         18 => CostAST::PayLife {
             amount: lit(1 + below(5)),

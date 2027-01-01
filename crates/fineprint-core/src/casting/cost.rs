@@ -452,6 +452,19 @@ impl LockedCost {
         self.life_payment
     }
 
+    /// CR 702.132a. What is left if another player pays `amount` of the generic mana. `None` if there
+    /// isn't as much.
+    pub(crate) fn assisted(&self, amount: u64) -> Option<LockedCost> {
+        let ManaPart::Payable(mana) = &self.mana else {
+            return None;
+        };
+        let left = crate::keywords::apply_assist(amount, mana).ok()?;
+        Some(LockedCost {
+            mana: ManaPart::Payable(left),
+            ..self.clone()
+        })
+    }
+
     /// The non-mana cost items, in order (base, then additional costs, then increases).
     #[must_use]
     pub fn other(&self) -> &[CostAST] {
@@ -575,12 +588,37 @@ pub fn determine_total_cost(
             apply_total_effect(entry, total, waterbend);
         }
     }
+    // Creatures can pay for each mana of the activation cost, also for what was added to it.
+    if let ManaPart::Payable(total) = &mut mana
+        && total.generic > 0
+        && let Some(item) = for_creatures(&mut other)
+        && let Some(mut whole) = waterbend_portion(item)
+    {
+        whole.generic = whole.generic.saturating_add(total.generic);
+        total.generic = 0;
+        *item = CostAST::Waterbend {
+            mana: whole.to_mana_cost()?,
+            creatures_only: true,
+        };
+    }
 
     // CR 601.2f (e): locked in.
     Ok(LockedCost {
         mana,
         life_payment: life,
         other,
+    })
+}
+
+/// The first item, also inside COMPOSITE, whose mana creatures can be tapped for.
+fn for_creatures(items: &mut [CostAST]) -> Option<&mut CostAST> {
+    items.iter_mut().find_map(|item| match item {
+        CostAST::Composite { costs } => for_creatures(costs),
+        CostAST::Waterbend {
+            creatures_only: true,
+            ..
+        } => Some(item),
+        _ => None,
     })
 }
 
@@ -609,6 +647,7 @@ fn store_waterbend(
         {
             *item = CostAST::Waterbend {
                 mana: after.to_mana_cost()?,
+                creatures_only: crate::keywords::creatures_pay(std::slice::from_ref(item)),
             };
         }
     }
@@ -1737,7 +1776,10 @@ mod tests {
     /// outside the waterbend cost first, then the waterbend mana, which stays in its item.
     #[test]
     fn req_cast_001_reductions_reach_waterbend_items() {
-        let waterbend = |text: &str| CostAST::Waterbend { mana: mana(text) };
+        let waterbend = |text: &str| CostAST::Waterbend {
+            mana: mana(text),
+            creatures_only: false,
+        };
         let nested = |text: &str| CostAST::Composite {
             costs: vec![CostAST::TapSource, waterbend(text)],
         };
@@ -1784,7 +1826,10 @@ mod tests {
                 total_effects: vec![minimum(1, json!(n))],
                 ..CostStages::default()
             };
-            let items = vec![CostAST::Waterbend { mana: mana("{5}") }];
+            let items = vec![CostAST::Waterbend {
+                mana: mana("{5}"),
+                creatures_only: false,
+            }];
             let locked =
                 determine_total_cost(&CostBasis::free(items), &[], &stages, &[]).expect("locked");
             assert_eq!(text(&locked), expected);

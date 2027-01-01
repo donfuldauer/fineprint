@@ -99,6 +99,8 @@ pub(super) fn format(timeout: TimeoutPolicy) -> FormatConfig {
 /// A deck of `count` copies of `id`.
 pub(super) fn deck_of(id: &str, count: u32) -> DeckSubmission {
     DeckSubmission {
+        leader_colors: Default::default(),
+        card_colors: Default::default(),
         sticker_sheets: Vec::new(),
         command_zone: Vec::new(),
         main: vec![DeckEntry {
@@ -112,6 +114,8 @@ pub(super) fn deck_of(id: &str, count: u32) -> DeckSubmission {
 /// A deck of one copy of each fixture.
 pub(super) fn mixed_deck() -> DeckSubmission {
     DeckSubmission {
+        leader_colors: Default::default(),
+        card_colors: Default::default(),
         sticker_sheets: Vec::new(),
         command_zone: Vec::new(),
         main: [GREEN, RED, BLUE, WHITE, BLACK]

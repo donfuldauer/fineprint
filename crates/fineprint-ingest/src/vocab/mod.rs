@@ -40,7 +40,7 @@
 use std::fmt;
 
 use fineprint_dsl::vocab::{
-    CounterKind, Keyword, RulesVocabulary, SubtypeGroup, VOCABULARY_VERSION,
+    CounterKind, EXTENSION_REF, Keyword, RulesVocabulary, SubtypeGroup, VOCABULARY_VERSION,
 };
 
 pub mod cli;
@@ -114,6 +114,12 @@ pub fn generate(cr_bytes: &[u8]) -> Result<RulesVocabulary, GenError> {
     };
     vocab.predefined_tokens = tokens::predefined_tokens(&doc, &vocab)?;
     crate::import::terms::catalogue(&mut vocab);
+    // REQ-FMT-004. The keyword abilities of docs/EXT-DIGITAL.md, which the CR doesn't have.
+    vocab.keyword_abilities.push(Keyword {
+        id: "PRISMATIC".into(),
+        name: "Prismatic".into(),
+        rule_ref: EXTENSION_REF.into(),
+    });
     check_collisions(&vocab.keyword_actions, &vocab.keyword_abilities)?;
     vocab
         .validate()

@@ -687,8 +687,9 @@ pub trait CostHost {
     /// The mana value of an object (for `minTotalMV` and collect evidence).
     fn mana_value(&self, object: ObjectId) -> u64;
 
-    /// The untapped artifacts and creatures `player` controls (waterbend, CR 701.67a).
-    fn waterbend_tappers(&self, player: PlayerId) -> Vec<ObjectId>;
+    /// The untapped artifacts and creatures `player` controls (waterbend, CR 701.67a), or only
+    /// the `creatures` among them.
+    fn waterbend_tappers(&self, player: PlayerId, creatures: bool) -> Vec<ObjectId>;
 
     /// The Food permanents `player` controls (forage, CR 701.61a).
     fn foods(&self, player: PlayerId) -> Vec<ObjectId>;
@@ -1890,9 +1891,13 @@ pub(super) fn pay_node<S: CostHost + PayState>(
             act_on_picked(state, player, source, &action, None, &[*food], own)
         }
         // CR 701.67a-b.
-        CostAST::Waterbend { mana } => {
+        CostAST::Waterbend {
+            mana,
+            creatures_only,
+        } => {
             let component = waterbend_component(mana)?;
-            waterbend(state, player, source, &component, planned, own)
+            let of = (&component, *creatures_only);
+            waterbend(state, player, source, of, planned, own)
         }
         // CR 606.4, 606.6.
         CostAST::Loyalty { delta } => {
@@ -2068,7 +2073,7 @@ fn waterbend<S: CostHost + PayState>(
     state: &mut S,
     player: PlayerId,
     source: ObjectId,
-    component: &ManaComponent,
+    (component, creatures): (&ManaComponent, bool),
     planned: Option<Vec<ObjectId>>,
     own: &OwnSymbols,
 ) -> Result<ManaActivation, PayError> {
@@ -2080,7 +2085,7 @@ fn waterbend<S: CostHost + PayState>(
             picked
         }
         None => {
-            let tappers = sorted(state.waterbend_tappers(player));
+            let tappers = sorted(state.waterbend_tappers(player, creatures));
             own.placed(state, player, &CostAction::Tap, tappers)
         }
     };

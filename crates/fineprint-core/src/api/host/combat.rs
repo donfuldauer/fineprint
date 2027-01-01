@@ -84,9 +84,12 @@ pub(super) struct Combat {
     /// The link id of the optional attack cost being paid by tapping and its attacker, set only
     /// during that payment: never encoded or hashed.
     pub(super) paying: Option<(String, ObjectId)>,
+    /// The creatures of the declaration that is being made, set only while its cost is paid: never
+    /// encoded or hashed.
+    pub(super) declaring: BTreeSet<ObjectId>,
 }
 
-crate::rename::rename_ids!(Combat { seen_blocked, blocked_by, luminaries, attacked_types, bands, first, rules, triggers, damage, as_unblocked, divided, assign_toughness, assign_none, assign_positive, paying, assign_to } keep { active, defender, single_defender, declared, attacked_this_step, blockers_step_begun });
+crate::rename::rename_ids!(Combat { seen_blocked, blocked_by, luminaries, attacked_types, bands, first, rules, triggers, damage, as_unblocked, divided, assign_toughness, assign_none, assign_positive, paying, declaring, assign_to } keep { active, defender, single_defender, declared, attacked_this_step, blockers_step_begun });
 
 fn keywords(card: &Evaluated) -> impl Iterator<Item = &fineprint_dsl::ability::KeywordInstanceAST> {
     card.characteristics
@@ -534,6 +537,23 @@ impl World {
         if effect.modification.kind != RuleKind::TargetingRule {
             return vec![effect];
         }
+        // CR 702.16k. Protection from several players is one rule about each of them.
+        if let Some(raw) = params.get("source_player").filter(|v| !v.is_u64()) {
+            let named = match params.get("boundPlayers:source_player") {
+                Some(serde_json::Value::Array(ids)) => {
+                    ids.iter().filter_map(serde_json::Value::as_u64).collect()
+                }
+                _ => self.targeted_seats(raw, effect.controller, effect.source),
+            };
+            let from_each = named.into_iter().flat_map(|id| {
+                let mut one = effect.clone();
+                one.modification
+                    .params
+                    .insert("source_player".into(), id.into());
+                self.targeting_parts(origin, one)
+            });
+            return from_each.collect();
+        }
         let entry = crate::layers::RuleEntry {
             id: origin,
             players: BTreeSet::new(),
@@ -651,6 +671,10 @@ impl World {
                 .get("nextCast")
                 .and_then(serde_json::Value::as_bool)
                 == Some(true)
+                || entry
+                    .modification
+                    .params
+                    .contains_key(super::cost_laws::ONE_SPELL)
             {
                 entry
                     .modification
@@ -2578,6 +2602,7 @@ impl World {
                 } else {
                     (combat::begin_damage(self), DamageStep::Only)
                 };
+                self.unmask(choices, combat::assigning(self, &start, phase))?;
                 let mut txn = Transactions::new(self.clone());
                 txn.state_mut().prepare_assignment(choices, &start, phase)?;
                 combat::combat_damage_step(&mut txn, choices, &start, phase)?;
@@ -2838,6 +2863,7 @@ impl World {
         if combat::check_declaration(self, &declaration).is_ok() {
             txn.state_mut().announce_bands(choices, &declaration)?;
         }
+        txn.state_mut().play.combat.declaring = declaration.keys().copied().collect();
         match combat::attack::declare_attackers_with(
             &mut txn,
             choices,
@@ -2848,6 +2874,7 @@ impl World {
                 *self = txn
                     .into_state()
                     .map_err(|e| failure(format!("attack: {e:?}")))?;
+                self.play.combat.declaring.clear();
                 Ok(true)
             }
             // CR 734.1. The mana abilities that can't be reversed stay; the bands announced for
@@ -2858,6 +2885,7 @@ impl World {
                     .into_state()
                     .map_err(|e| failure(format!("attack: {e:?}")))?;
                 self.play.combat.bands = bands;
+                self.play.combat.declaring.clear();
                 Ok(false)
             }
             other => Err(ChoiceError::Invalid {
@@ -3538,6 +3566,9 @@ impl World {
 
     /// Asks for blockers once. False if the declaration was taken back while its cost was paid.
     fn block_declared(&mut self, choices: &mut ChoiceContext<'_>) -> Result<bool, Interrupt> {
+        if combat::block::piles_at_random(self) {
+            return self.block_by_piles(choices);
+        }
         let options = combat::block_options(self);
         let id = choices.next_request_id();
         let blocks = if options.blockers.is_empty() {
@@ -3569,17 +3600,95 @@ impl World {
             .into_iter()
             .map(|(b, attackers)| (b, attackers.into_iter().collect()))
             .collect();
+        self.carry_out_blocks(choices, &declaration, id)
+    }
+
+    /// CR 509.1a. The defending player divides creatures into one pile for each attacker, chance
+    /// gives each attacker a pile, and each creature blocks the attacker of its pile if it can.
+    /// One whose block would have a cost doesn't block.
+    fn block_by_piles(&mut self, choices: &mut ChoiceContext<'_>) -> Result<bool, Interrupt> {
+        let id = choices.next_request_id();
+        let options = combat::block_options(self).blockers;
+        let mut attackers = BlockHost::attackers(self);
+        let player = self.defending_player();
+        if self.has_lost(player) {
+            return Ok(true);
+        }
+        let mut room: BTreeMap<ObjectId, u64> =
+            options.iter().map(|(b, _, most)| (*b, *most)).collect();
+        let mut piles: Vec<Vec<ObjectId>> = Vec::new();
+        for _ in &attackers {
+            let free = room.iter().filter(|(_, n)| **n > 0).map(|(b, _)| *b);
+            let candidates: Vec<ObjectId> = free.collect();
+            let ctx = EvalContext::new(player);
+            let max = candidates.len();
+            let pile = crate::effects::choose_objects(
+                self,
+                choices,
+                &ctx,
+                crate::effects::ObjectChoice {
+                    spec: None,
+                    default_chooser: player,
+                    candidates,
+                    min: 0,
+                    max,
+                    cr: "CR 509.1a",
+                },
+            )?;
+            for b in &pile {
+                if let Some(n) = room.get_mut(b) {
+                    *n = n.saturating_sub(1);
+                }
+            }
+            piles.push(pile);
+        }
+        self.game.prng_mut().shuffle(&mut attackers);
+        let mut declaration = combat::BlockDeclaration::new();
+        for (attacker, mut pile) in attackers.into_iter().zip(piles) {
+            pile.retain(|b| {
+                let able = options
+                    .iter()
+                    .any(|(o, list, _)| o == b && list.contains(&attacker));
+                let alone = BTreeMap::from([(*b, BTreeSet::from([attacker]))]);
+                able && combat::block::block_costs(self, &alone).is_empty()
+            });
+            // CR 509.1b. As many of them as may block it together.
+            while !pile.is_empty() {
+                let mut with = declaration.clone();
+                for b in &pile {
+                    with.entry(*b).or_default().insert(attacker);
+                }
+                if combat::check_block_declaration(self, &with).is_ok() {
+                    declaration = with;
+                    break;
+                }
+                pile.pop();
+            }
+        }
+        self.carry_out_blocks(choices, &declaration, id)
+    }
+
+    /// Makes `declaration`, the answer to the request `id`. False if it was taken back while its
+    /// cost was paid.
+    fn carry_out_blocks(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        declaration: &combat::BlockDeclaration,
+        id: crate::choice::RequestId,
+    ) -> Result<bool, Interrupt> {
         let mut txn = Transactions::new(self.clone());
+        txn.state_mut().play.combat.declaring = declaration.keys().copied().collect();
         match combat::block::declare_blockers_with(
             &mut txn,
             choices,
-            &declaration,
+            declaration,
             lock_combat_cost,
         )? {
             BlockOutcome::Declared { unblocked, .. } => {
                 *self = txn
                     .into_state()
                     .map_err(|e| failure(format!("block: {e:?}")))?;
+                self.play.combat.declaring.clear();
                 self.play.combat.triggers.extend(
                     unblocked
                         .into_iter()
@@ -3592,6 +3701,7 @@ impl World {
                 *self = txn
                     .into_state()
                     .map_err(|e| failure(format!("block: {e:?}")))?;
+                self.play.combat.declaring.clear();
                 Ok(false)
             }
             other => Err(ChoiceError::Invalid {

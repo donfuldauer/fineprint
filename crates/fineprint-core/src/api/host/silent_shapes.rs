@@ -213,12 +213,29 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
         return (!sound).then(|| "DECK_LIMIT: a ZONE_RULE with max, a number or ANY".into());
     }
     if param("action").is_some_and(|a| a == "DECK_IDENTITY") {
-        let sound = crate::format::stated_identity_exceptions(rule).is_some();
+        let sound = crate::format::stated_identity_exceptions(rule).is_some()
+            || crate::format::stated_color_choice(rule).is_some();
         return (!sound).then(|| {
-            "DECK_IDENTITY: a ZONE_RULE with anyIdentity, a list of types, supertypes and \
-             minManaValue"
+            "DECK_IDENTITY: a ZONE_RULE with anyIdentity or oneColor, a list of types, supertypes \
+             and minManaValue"
                 .into()
         });
+    }
+    if param("action").is_some_and(|a| a == "COLOR_WORDS") {
+        let sound = super::rules::color_word_rule(rule);
+        return (!sound).then(|| "COLOR_WORDS: a ZONE_RULE with chosenColor: true only".into());
+    }
+    if param("action").is_some_and(|a| a == "DECK_SIZE") {
+        let sound = crate::format::lifts_deck_size(rule);
+        return (!sound).then(|| "DECK_SIZE: a ZONE_RULE with max ANY only".into());
+    }
+    if param("action").is_some_and(|a| a == "LEADER_COLOR") {
+        let sound = crate::format::chooses_leader_color(rule);
+        return (!sound).then(|| "LEADER_COLOR: a ZONE_RULE with choose ONE only".into());
+    }
+    if param("action").is_some_and(|a| a == "DECK_COLORS") {
+        let sound = crate::format::chooses_deck_colors(rule);
+        return (!sound).then(|| "DECK_COLORS: a ZONE_RULE with choose TWO only".into());
     }
     if let Some(why) = combat_number_fault(rule) {
         return Some(why);
@@ -518,6 +535,9 @@ fn combat_number_fault(rule: &fineprint_dsl::ability::RuleModification) -> Optio
             (!sound).then(|| "DAMAGE_ASSIGNMENT: unknown assignment".into())
         }
         RuleKind::AttackRequirement if param("ifAttacking").is_some() => {
+            crate::combat::attack::requirement_fault(rule)
+        }
+        RuleKind::BlockRequirement if param("randomPiles").is_some() => {
             crate::combat::attack::requirement_fault(rule)
         }
         RuleKind::TriggerRule if param("keyword").is_some() || param("rooms").is_some() => {

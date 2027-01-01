@@ -852,6 +852,16 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
             helper.faces[0].toughness = Some(ValueExpressionAST::Literal(toughness));
         }
     }
+    // CR 202.3a, 704.5f. The helper has no mana cost. An Aura that makes the mana value of its
+    // host its toughness would kill it, and follow it.
+    if c.subtypes.contains("Aura")
+        && let Some(helper) = &mut target
+        && helper.faces[0].mana_cost.is_none()
+        && c.abilities.iter().any(sizes_by_mana_value)
+    {
+        let cost = fineprint_dsl::mana::ManaCostDSL::parse("{2}");
+        helper.faces[0].mana_cost = Some(cost.map_err(|e| e.to_string())?);
+    }
     let helpers = trial_helpers(d, &wanted, target.as_ref(), destination, combat)?;
     let mut result = chars(destination)?;
     crate::layers::intrinsic_mana(&mut result);
@@ -868,6 +878,20 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
         target_seats: (owner, controller),
         combat,
         tapped_target: wanted.first().is_some_and(|w| w.tapped),
+    })
+}
+
+/// Whether a static ability sets a toughness to a mana value.
+fn sizes_by_mana_value(ability: &AbilityAST) -> bool {
+    use fineprint_dsl::ability::{PtValue, StaticEffect};
+    let AbilityAST::Static(a) = ability else {
+        return false;
+    };
+    a.effects.iter().any(|effect| {
+        matches!(effect, StaticEffect::Char(change)
+            if change.modification.op == "SET_BASE_PT"
+                && matches!(change.modification.toughness, Some(PtValue::Expr(
+                    ValueExpressionAST::Attr { attr: ObjectAttr::ManaValue, .. }))))
     })
 }
 
@@ -1321,6 +1345,14 @@ impl Wanted {
                     match (cmp, value.as_ref()) {
                         (Cmp::Lt, ValueExpressionAST::Count(_)) => Some(base.min(-1)),
                         (Cmp::Le, ValueExpressionAST::Count(_)) => Some(base.min(0)),
+                        // More than the life that a trial player has.
+                        (
+                            Cmp::Ge | Cmp::Gt,
+                            ValueExpressionAST::PlayerAttr {
+                                attr: fineprint_dsl::expr::PlayerAttr::Life,
+                                ..
+                            },
+                        ) => Some(base.max(1000)),
                         _ => self.power,
                     }
                 });
@@ -1697,7 +1729,7 @@ fn check_face_with(
             events: Default::default(),
             replacements: Default::default(),
         }
-        .enter_land(object, player, face_index)?;
+        .enter_land(object, player, face_index, catalog)?;
         if preview {
             // A land can grant itself a basic land type and its intrinsic
             // mana ability as soon as it enters.
@@ -1817,7 +1849,7 @@ fn check_face_with(
         face_index,
         catalog,
         objects.into_iter().zip(plan.helpers()),
-        false,
+        crate::api::TrialRun::Registration,
     )?;
     let zone = trial
         .zones

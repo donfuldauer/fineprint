@@ -31,6 +31,7 @@ mod ability_copies;
 mod action_native;
 mod activated_keywords;
 mod announced;
+mod assist;
 pub(super) mod card_texts;
 pub(super) mod live_memo;
 pub(crate) use activated_keywords::names_activated_keyword;
@@ -242,6 +243,12 @@ pub(super) struct World {
 impl crate::layers::statics::StaticFacts for World {
     fn command_casts(&self, player: PlayerId) -> i64 {
         self.leader_cast_count(player)
+    }
+    fn card_names(
+        &self,
+        filter: &fineprint_dsl::expr::PredicateAST,
+    ) -> std::collections::BTreeSet<String> {
+        self.registered_face_names(Some(filter))
     }
     fn leader_identity(&self, player: PlayerId) -> u8 {
         World::leader_identity(self, player)
@@ -663,7 +670,7 @@ impl ObjectWorld for Board<'_> {
             LayoutQuery::new(kind).with_status(status),
             self.back_faces.contains(&id),
         );
-        let characteristics = if self.events.markers().is_prepare_spell(card) {
+        let mut characteristics = if self.events.markers().is_prepare_spell(card) {
             crate::layouts::prepare_spell_characteristics(def, self.vocab?).ok()?
         } else if def.layout == fineprint_dsl::card::LayoutBehavior::Venue {
             // CR 718.1. A single printed face, including the face-up junkyard.
@@ -691,6 +698,14 @@ impl ObjectWorld for Board<'_> {
                 .ok()
                 .or_else(|| crate::support::smoke::characteristics(def, kind).ok())?
         };
+        // A leader has the color chosen before the game (CR 903.4). A copy of its card has none.
+        if self.copied != Some(id)
+            && permanent.is_none_or(|p| p.components.is_empty())
+            && let Some(color) = self.starting.play.command.colors.get(&card)
+            && let Some(color) = fineprint_dsl::card::ColorBitmask::new(*color)
+        {
+            characteristics.colors = color;
+        }
         let controller = match permanent {
             Some(p) => Some(
                 self.base_controllers
@@ -779,6 +794,12 @@ impl World {
             let log = w.events.log().len();
             w.play.hooks.flow.begin_resolution(log);
             w.play.hooks.resolving_x = None;
+            if let Some(top) = w.play.stack.last().map(|e| e.id) {
+                let waiting: std::collections::BTreeSet<_> =
+                    w.play.stack.iter().map(|e| e.id).collect();
+                (w.play.control).begin_resolution(top, |id| waiting.contains(&id));
+                choices.resolution_control = w.play.control.resolution();
+            }
             let result = fault_in(w.resolve_entry(choices)).unwrap_or_else(|fault| {
                 // No smaller unit could be left out, so the whole resolution is. The object is
                 // not countered (CR 608.2n, 608.3e by analogy).
@@ -790,6 +811,11 @@ impl World {
             });
             w.play.hooks.flow.end_resolution();
             w.play.hooks.resolving_x = None;
+            // A question leaves the control as it is for the player who answers it.
+            if result.is_ok() {
+                w.play.control.end_resolution();
+                choices.resolution_control = None;
+            }
             result
         });
         if result.is_err() {
@@ -931,9 +957,11 @@ impl World {
         let life_rule = |p, delta| snap.life_prohibited(p, delta);
         let loss_rule = |p, amount| snap.loss_from_damage(p, amount);
         let floor_rule = |p, life| snap.damage_floor(p, life);
+        let life_instead = |p| Some(snap.saving_life(p)?.0);
         let provider = LayeredProvider::new(snap.game.effects(), &env)
             .with_life_rule(&life_rule)
             .with_floor_rule(&floor_rule)
+            .with_life_instead(&life_instead)
             .with_loss_rule(&loss_rule);
         // CR 120.4c. `apply_damage_results` puts these counters through the live replacements.
         self.events.defer_damage_counters();
@@ -949,6 +977,11 @@ impl World {
             provider: &provider,
         };
         let result = f(&mut ctx);
+        for player in self.events.take_life_saved() {
+            if let Some((_, then)) = snap.saving_life(player) {
+                self.play.hooks.life_saved.push(then);
+            }
+        }
         self.report_saturation();
         result
     }
@@ -959,6 +992,7 @@ impl World {
         if events.is_empty() {
             return Ok(());
         }
+        self.unmask_unprompted(&events)?;
         let before = self.clone();
         let batch = EventBatch::from_events(events);
         self.with_context(|ctx| ctx.execute_batch(&batch).map(|_| ()))
@@ -979,6 +1013,7 @@ impl World {
         {
             return Ok(());
         }
+        self.unmask_unprompted(std::slice::from_ref(&event))?;
         let before = self.clone();
         self.with_context(|ctx| ctx.execute(EventInstance::new(event)).map(|_| ()))
             .map_err(|e| failure(format!("event: {e}")))?;
@@ -1483,6 +1518,7 @@ impl World {
         if self.game_over.is_some() {
             return Ok(idle_sba());
         }
+        self.after_life_saved(choices)?;
         if self.format.players.range_of_influence.is_some()
             || !self.format.players.seat_ranges.is_empty()
         {
@@ -2515,6 +2551,13 @@ pub(super) fn procedure(tap: Tap) -> Procedure {
                 .and_then(read_tap)
                 .unwrap_or_else(|| w.clone());
             // REQ-NFR-006. A departure at the decision itself is in the world already.
+            // The world is the one before the resolution that asks.
+            if let Some((controlled, controller)) = choices.resolution_control {
+                pending
+                    .play
+                    .control
+                    .control_resolution(controlled, controller);
+            }
             let last = w.play.last_decision;
             let from = last.unwrap_or(0);
             pending.play.open = play::OpenAction {
@@ -2685,7 +2728,23 @@ mod feat_78_tests;
 #[cfg(test)]
 mod feat_7_tests;
 #[cfg(test)]
+mod feat_83_tests;
+#[cfg(test)]
+mod feat_84_tests;
+#[cfg(test)]
+mod feat_85_tests;
+#[cfg(test)]
+mod feat_86_tests;
+#[cfg(test)]
+mod feat_88_tests;
+#[cfg(test)]
+mod feat_89_tests;
+#[cfg(test)]
 mod feat_8_tests;
+#[cfg(test)]
+mod feat_90_tests;
+#[cfg(test)]
+mod feat_91_tests;
 #[cfg(test)]
 mod feat_9_tests;
 #[cfg(test)]

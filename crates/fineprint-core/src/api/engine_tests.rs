@@ -1052,6 +1052,8 @@ fn req_core_004_leak_property_over_random_games() {
         .map(|i| variant(&format!("test.leak_only_p2_{i}"), SupportStatus::AutoParsed))
         .collect();
     let p2_deck = crate::format::DeckSubmission {
+        leader_colors: Default::default(),
+        card_colors: Default::default(),
         sticker_sheets: Vec::new(),
         command_zone: Vec::new(),
         main: p2_defs

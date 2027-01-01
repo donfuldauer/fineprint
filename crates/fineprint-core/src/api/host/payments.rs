@@ -59,6 +59,9 @@ pub(super) const PAYING_LIFE: &str = "PAYING_LIFE";
 pub(super) const WATERBENDING: &str = "WATERBENDING";
 /// The variable that names the spell being cast in the amount of a cost change or price.
 const CAST_SPELL: &str = "$castSpell";
+/// CR 508.1h, 509.1d. The variable that names, in a cost to attack or block, all creatures of the
+/// declaration that it is paid for.
+const DECLARED: &str = "$declared";
 /// What the permanents that were sacrificed for the cost of a spell or ability add up to.
 const TOTAL_POWER: &str = "cost.object.sacrificed.totalPower";
 const TOTAL_TOUGHNESS: &str = "cost.object.sacrificed.totalToughness";
@@ -78,7 +81,7 @@ pub(super) const COUNTERS_REMOVED: &str = "cost.object.countersRemoved";
 const MAX_VALUE_TAG: u32 = 20;
 
 /// The variable for the one card that was exiled for the cost, as it is in exile (CR 400.7, 608.2h).
-const COST_EXILED: &str = "$costExiled";
+pub(super) const COST_EXILED: &str = "$costExiled";
 /// Where the payment stores the id of that card.
 pub(super) const EXILED_CARD: &str = "cost.object.exiled.card";
 
@@ -727,6 +730,21 @@ fn printed_payment_label(nodes: &[CostAST]) -> String {
         ] = options.as_slice()
     {
         return format!("Discard a {color} card or a land with type {land}");
+    }
+    if let [CostAST::Composite { costs }] = nodes
+        && let [
+            CostAST::ExileFromZone {
+                selector: ObjectSelectorAST::Filter(filter),
+                ..
+            },
+            CostAST::PayMana { mana },
+        ] = costs.as_slice()
+        && let Some(PredicateAST::And(tests)) = filter.predicate.as_deref()
+        && let Some(PredicateAST::HasName {
+            value: WordRef::Name(name),
+        }) = tests.last()
+    {
+        return format!("Exile {name} and pay {mana}");
     }
     match nodes {
         [CostAST::PayLife { amount: Literal(n) }] => format!("Pay {n} life"),
@@ -3748,6 +3766,12 @@ impl World {
     // CR 702.41a-b, 601.2f. Compute after placement for the locked cost and
     // separately for the menu preview. Each instance is a distinct reduction.
     pub(super) fn spell_stages(&self, req: &CastRequest, source: ObjectId) -> CostStages {
+        let stages = self.priced_stages(req, source);
+        self.without_life_increases(req.caster, stages)
+    }
+
+    /// [`World::spell_stages`] with the mana that can be paid with life among the increases.
+    fn priced_stages(&self, req: &CastRequest, source: ObjectId) -> CostStages {
         use fineprint_base::ids::{EffectId, Timestamp};
         let mut stages = self.applicable_stages(req, source);
         // CR 601.2f. Before the announcement the permission is looked up, then it is known.
@@ -4126,6 +4150,11 @@ impl World {
             || self
                 .with_source_tapped_for_mana(req, total)
                 .is_some_and(|board| board.can_pay_as_it_is(req, proposal, total, offer))
+            // CR 702.132a. Another player may help, but nothing is known to be payable that way.
+            || offer
+                && self
+                    .helped_total(req, total)
+                    .is_some_and(|rest| self.can_pay_as_it_is(req, proposal, &rest, offer))
     }
 
     /// The mana sources that an offer looks at.
@@ -4291,6 +4320,12 @@ impl World {
             purpose.tags.extend(self.alternative_laws(&face.abilities));
         }
         Self::tag_spending(&mut purpose, self.cast_spending(req));
+        // CR 118.9. An alternative cost isn't the mana cost.
+        if proposal.costs.alternative.is_some()
+            || matches!(&req.kind, CastKind::Spell { cast_mode, .. } if cast_mode == "ALTERNATIVE")
+        {
+            (purpose.tags).retain(|tag| !tag.starts_with(crate::mana::FREE_SYMBOLS));
+        }
         purpose
             .tags
             .extend(self.distinct_colors(req, &proposal.costs));
@@ -4374,7 +4409,8 @@ impl World {
         } else {
             // CR 107.6. A source that untaps for the cost can be tapped again.
             let untaps = self.request_symbols(req).is_some_and(|own| own.untaps());
-            let tappers = self.waterbend_tappers(player).len() as u64;
+            let only = crate::keywords::creatures_pay(total.other());
+            let tappers = self.waterbend_tappers(player, only).len() as u64;
             waterbend
                 .generic
                 .min(tappers.saturating_add(u64::from(untaps)))
@@ -4582,13 +4618,14 @@ impl World {
             && a.activation_price.as_deref().is_none_or(|price| {
                 price.on_target == Some(true) || self.intrinsic_price(p, id, price, None).is_ok()
             });
-        let controller = self.live_controller(id).unwrap_or(p);
+        let spell = self.spell_controller(id);
+        let controller = self.live_controller(id).or(spell).unwrap_or(p);
         let permitted_activators = a.activators.map(|who| {
             use fineprint_dsl::ability::ActivationPermission;
             InterpEnv::players(self)
                 .into_iter()
                 .filter(|&player| {
-                    perm.is_some_and(|o| !o.status().phased_out)
+                    (perm.is_some_and(|o| !o.status().phased_out) || spell.is_some())
                         && match who {
                             ActivationPermission::AnyPlayer => true,
                             ActivationPermission::Opponents => self.opponents(controller, player),
@@ -4733,14 +4770,21 @@ impl World {
                 }
                 // CR 601.2b, 601.2f. Replace the choice in place, retaining
                 // every common item. An unresolved node is unpayable.
-                for cost in &mut a.cost {
-                    if let CostAST::PayOneOf { options } = cost
-                        && let Some(chosen) = alternative.and_then(|i| options.get(i as usize))
-                    {
-                        *cost = chosen.clone();
+                let mut nodes = Vec::new();
+                for cost in a.cost.drain(..) {
+                    let chosen = match &cost {
+                        CostAST::PayOneOf { options } => {
+                            alternative.and_then(|i| options.get(i as usize).cloned())
+                        }
+                        _ => None,
+                    };
+                    match chosen {
+                        // Each part is an item of its own, so that its mana joins the total.
+                        Some(CostAST::Composite { costs }) => nodes.extend(costs),
+                        chosen => nodes.push(chosen.unwrap_or(cost)),
                     }
                 }
-                a.cost
+                nodes
             }
             CastKind::Spell {
                 cast_mode,
@@ -4765,7 +4809,10 @@ impl World {
                         .map_or(0, |view| view.mana_value.max(0));
                     let mana = fineprint_dsl::mana::ManaCostDSL::parse(&format!("{{{value}}}"));
                     return mana
-                        .map(|mana| CostAST::Waterbend { mana })
+                        .map(|mana| CostAST::Waterbend {
+                            mana,
+                            creatures_only: false,
+                        })
                         .into_iter()
                         .collect();
                 }
@@ -6278,6 +6325,11 @@ impl World {
         if self.play.paying_on_resolution {
             ctx.x = self.payment_x();
         }
+        let declaring = &self.play.combat.declaring;
+        if !declaring.is_empty() {
+            let named = declaring.iter().map(|id| Referent::Object(*id)).collect();
+            ctx.bindings.insert(DECLARED.into(), named);
+        }
         // CR 601.2b. A cost of casting may name the spell that it is a cost of.
         if !ctx.bindings.contains_key(CAST_SPELL)
             && self
@@ -6606,7 +6658,7 @@ impl CostHost for World {
             .and_then(|o| u64::try_from(o.mana_value).ok())
             .unwrap_or_default()
     }
-    fn waterbend_tappers(&self, p: PlayerId) -> Vec<ObjectId> {
+    fn waterbend_tappers(&self, p: PlayerId, creatures: bool) -> Vec<ObjectId> {
         self.permanents
             .ids()
             .into_iter()
@@ -6617,7 +6669,7 @@ impl CostHost for World {
                         && o.characteristics
                             .card_types
                             .iter()
-                            .any(|s| matches!(s.as_str(), "Creature" | "Artifact"))
+                            .any(|s| s == "Creature" || !creatures && s == "Artifact")
                 })
             })
             .collect()
@@ -7624,7 +7676,11 @@ impl World {
             *life = life.saturating_add(n);
         }
         // CR 701.67c. Paying a waterbend cost waterbends, however it is paid.
-        if matches!(item, CostAST::Waterbend { .. }) {
+        if let CostAST::Waterbend {
+            creatures_only: false,
+            ..
+        } = item
+        {
             use crate::effects::{KeywordAction, StateHost};
             self.note_keyword_action(KeywordAction::Waterbended { player: p })?;
         }
@@ -8106,6 +8162,12 @@ impl World {
                 continue;
             }
             if rule.action() != Some("SPEND_AS")
+                || rule
+                    .modification
+                    .params
+                    .contains_key(super::cost_laws::ONE_SPELL)
+                // Only about one spell, for which `spell_purpose` reads its keyword.
+                || rule.modification.params.contains_key("objects")
                 || !self.spends_for(rule, source)
                 || !super::cost_laws::spends_on(rule, ability)
             {
@@ -8286,6 +8348,9 @@ impl World {
         {
             Self::tag_spending(&mut purpose, spending);
         }
+        if !face_down {
+            purpose.tags.extend(self.free_symbols(player, id, face));
+        }
         if !face_down && face.is_some_and(super::cost_laws::refuses_mana) {
             purpose.tags.insert(crate::mana::NO_MANA.into());
         }
@@ -8378,11 +8443,13 @@ impl World {
                     .iter()
                     .map(|t| format!("spell:{}", t.to_ascii_lowercase())),
             );
+            let mut any_color = keyword(face, crate::keywords::PRISMATIC);
             let colors = if let Some(view) = self
                 .face(id)
                 .filter(|f| *f == face)
                 .and_then(|_| self.object(id))
             {
+                any_color = view.keywords.contains(crate::keywords::PRISMATIC);
                 purpose.tags.extend(
                     view.characteristics
                         .subtypes
@@ -8410,6 +8477,9 @@ impl World {
                 };
                 crate::objects::base_colors(face.mana_cost.as_ref(), face.color_indicator, cda)
             };
+            if any_color {
+                Self::tag_spending(&mut purpose, Some(fineprint_dsl::effect::SpendAs::AnyColor));
+            }
             use fineprint_dsl::card::ColorBitmask as Colors;
             for (color, word) in [
                 (Colors::WHITE, "white"),

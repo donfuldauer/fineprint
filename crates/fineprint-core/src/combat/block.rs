@@ -417,6 +417,17 @@ enum Check<'h> {
     Evasion(Evasion<'h>),
 }
 
+/// The `"randomPiles"` param of `BLOCK_REQUIREMENT`: instead of declaring blockers, the defending
+/// player divides creatures into piles, and chance gives each attacker one of them.
+pub(crate) const RANDOM_PILES: &str = "randomPiles";
+
+/// Whether a `BLOCK_REQUIREMENT` with [`RANDOM_PILES`] applies to the defending player.
+pub(crate) fn piles_at_random(host: &dyn BlockHost) -> bool {
+    host.rule_set()
+        .applying(RuleKind::BlockRequirement, host.defending_player())
+        .any(|e| e.modification.params.contains_key(RANDOM_PILES))
+}
+
 /// How a `BLOCK_COST` entry charges.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Per {
@@ -622,7 +633,8 @@ impl<'h> Model<'h> {
         let mut by_quality = Vec::new();
         for entry in rules.applying(RuleKind::BlockRequirement, defender) {
             let params = &entry.modification.params;
-            if params.contains_key(super::attack::DECLARED_BY) {
+            if params.contains_key(super::attack::DECLARED_BY) || params.contains_key(RANDOM_PILES)
+            {
                 continue;
             }
             match params.get("perAttacker") {
@@ -651,6 +663,12 @@ impl<'h> Model<'h> {
                 }
                 _ => (),
             }
+        }
+        // Nobody declares, so nothing has to be declared.
+        if piles_at_random(host) {
+            requirements.clear();
+            per_attacker.clear();
+            by_quality.clear();
         }
         let costs = rules
             .applying(RuleKind::BlockCost, defender)

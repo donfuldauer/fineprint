@@ -39,18 +39,20 @@ pub(super) fn copy_call_fault(call: &serde_json::Map<String, serde_json::Value>)
     let known = params.keys().all(|key| {
         matches!(
             key.as_str(),
-            "objects" | "of" | "duration" | EXCEPT | KEEP_THIS
+            "objects" | "of" | "duration" | EXCEPT | KEEP_THIS | GRANTS
         )
     });
     let readable = known
         && read::<ObjectSelectorAST>(&params, "objects").is_ok()
         && read::<ObjectSelectorAST>(&params, "of").is_ok()
         && read::<DurationAST>(&params, "duration").is_ok_and(|d| !d.starts_later())
-        && params.get(KEEP_THIS).is_none_or(|v| *v == true);
+        && params.get(KEEP_THIS).is_none_or(|v| *v == true)
+        && granted(&params).is_ok_and(|g| !params.contains_key(GRANTS) || !g.is_empty());
     if !readable {
         return Some(
             "native.permanent.become_copy: needs the selectors `objects` and `of` and a \
-             `duration`, and can have `except` and `keepThisAbility`: true"
+             `duration`, and can have `except`, abilities \
+             in `grants` and `keepThisAbility`: true"
                 .into(),
         );
     }
@@ -72,6 +74,16 @@ fn exceptions(params: &Params) -> Result<Vec<CopyException>, Interrupt> {
     match params.get(EXCEPT) {
         None => Ok(vec![]),
         Some(_) => crate::effects::value_exceptions(&read(params, EXCEPT)?, &[]),
+    }
+}
+
+/// "Except it has '...'": abilities of the copy (CR 707.9a).
+const GRANTS: &str = "grants";
+
+fn granted(params: &Params) -> Result<Vec<AbilityAST>, Interrupt> {
+    match params.get(GRANTS) {
+        None => Ok(vec![]),
+        Some(_) => read(params, GRANTS),
     }
 }
 
@@ -162,6 +174,7 @@ impl World {
             return Ok(());
         };
         let mut except = exceptions(params)?;
+        except.extend(granted(params)?.into_iter().map(CopyException::GainAbility));
         if params.contains_key(KEEP_THIS) {
             except.push(CopyException::GainAbility(self.ability_kept(ctx)?));
         }

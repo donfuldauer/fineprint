@@ -24,6 +24,15 @@ pub(crate) struct SpellTrial {
     pub(crate) defs: Arc<BTreeMap<CardId, CardDefinitionDSL>>,
 }
 
+/// Who runs a trial. Only a scenario checks state-based actions after the spell, and only a generated
+/// one has permanents that did this turn whatever the card on trial asks for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TrialRun {
+    Registration,
+    Client,
+    Generated,
+}
+
 /// Why a trial ended without a result.
 enum TrialError {
     /// Play would leave out a part of the definition, or stop at a work limit.
@@ -59,8 +68,13 @@ impl From<&str> for TrialError {
 impl SpellTrial {
     /// Run once with instructions, or as a negative control with the same cast and
     /// targets but no effect. A control still makes the same final zone change.
-    pub(crate) fn resolve(self, control: bool) -> Result<Self, String> {
-        self.resolve_face(control, 0, &BTreeMap::new(), [], true)
+    pub(crate) fn replay(self, control: bool, run: TrialRun) -> Result<Self, String> {
+        self.resolve_face(control, 0, &BTreeMap::new(), [], run)
+    }
+
+    #[cfg(test)]
+    fn resolve(self, control: bool) -> Result<Self, String> {
+        self.replay(control, TrialRun::Client)
     }
 
     pub(crate) fn resolve_face<'a>(
@@ -69,9 +83,10 @@ impl SpellTrial {
         face_index: u32,
         catalog: &BTreeMap<String, CardDefinitionDSL>,
         helpers: impl IntoIterator<Item = (ObjectId, &'a crate::support::smoke::TrialPermanent)>,
-        check_state: bool,
+        run: TrialRun,
     ) -> Result<Self, String> {
-        let world = self.staged(face_index, catalog, helpers, check_state)?;
+        let world = self.staged(face_index, catalog, helpers, run)?;
+        let check_state = run != TrialRun::Registration;
         let prepared = |x| {
             let mut ready = world.clone();
             ready
@@ -110,7 +125,9 @@ impl SpellTrial {
         catalog: &BTreeMap<String, CardDefinitionDSL>,
         helpers: impl IntoIterator<Item = (ObjectId, &'a crate::support::smoke::TrialPermanent)>,
     ) -> Option<String> {
-        let world = self.staged(0, catalog, helpers, false).ok()?;
+        let world = self
+            .staged(0, catalog, helpers, TrialRun::Registration)
+            .ok()?;
         // CR 601.2b, 107.3a. As in [`Self::resolve_face`].
         let mut world = [1, 0].into_iter().find_map(|x| {
             let mut ready = world.clone();
@@ -144,7 +161,7 @@ impl SpellTrial {
         face_index: u32,
         catalog: &BTreeMap<String, CardDefinitionDSL>,
         helpers: impl IntoIterator<Item = (ObjectId, &'a crate::support::smoke::TrialPermanent)>,
-        check_state: bool,
+        run: TrialRun,
     ) -> Result<World, String> {
         let [spell] = self.zones.contents(ZoneId::Stack)[..] else {
             return Err("expected one spell".into());
@@ -170,11 +187,18 @@ impl SpellTrial {
                 world.execute_one(hit).map_err(|e| e.to_string())?;
             }
         }
+        // The setup of a generated scenario has installed everything else of its helpers.
+        if run == TrialRun::Generated {
+            for id in world.zones.contents(ZoneId::Battlefield) {
+                world.trial_deeds(id);
+            }
+            world.trial_blocks();
+        }
         world.trial_attacks(spell);
         // A bare registration trial has no scenario phase. Match the
         // exported setup for a spell that ends combat. A client-supplied
         // phase, including a main phase, must always take precedence.
-        if !check_state
+        if run == TrialRun::Registration
             && world.events.phase().is_none()
             && world.events.step().is_none()
             && world
@@ -272,9 +296,13 @@ impl SpellTrial {
         object: ObjectId,
         player: PlayerId,
         face_index: u32,
+        catalog: &BTreeMap<String, CardDefinitionDSL>,
     ) -> Result<Self, String> {
         let card = self.zones.object(object).ok_or("missing land")?.card;
         let mut world = self.world(card)?;
+        if !catalog.is_empty() {
+            Arc::make_mut(&mut world.catalog).extend(catalog.clone());
+        }
         world.trial_name_catalog(card, face_index)?;
         if face_index == 1 {
             world.play.play_back = Some(object);
@@ -486,7 +514,9 @@ impl World {
             .map(|(field, var)| {
                 let value = match field.as_str() {
                     "player" | "controller" | "eventController" | "byPlayer" | "by" | "caster"
-                    | "defendingPlayer" | "attackingPlayer" => EventField::Player(player),
+                    | "helper" | "defendingPlayer" | "attackingPlayer" => {
+                        EventField::Player(player)
+                    }
                     "recipient" | "defender" | "causedBy" => EventField::Player(opponent),
                     "amount"
                     | "batchCount"

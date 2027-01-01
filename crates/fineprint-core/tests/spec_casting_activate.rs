@@ -170,7 +170,10 @@ fn evidence(n: i64) -> CostAST {
 }
 
 fn waterbend(m: &str) -> CostAST {
-    CostAST::Waterbend { mana: mana(m) }
+    CostAST::Waterbend {
+        mana: mana(m),
+        creatures_only: false,
+    }
 }
 
 fn composite(costs: Vec<CostAST>) -> CostAST {

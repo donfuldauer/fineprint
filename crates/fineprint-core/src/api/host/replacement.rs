@@ -131,6 +131,46 @@ pub(super) struct EntryFollowup {
 
 crate::rename::rename_ids!(EntryFollowup { source, instructions } keep { controller, ability, player });
 
+/// What `a` makes of a life total that would be reduced to 0 or less, and what happens then
+/// (CR 614.1a, 614.6): `[MODIFY_EVENT{lifeBecomes}, INSTEAD]` of LIFE_LOST with the one filter
+/// `reducesToZero`.
+pub(super) fn saves_life(
+    a: &ReplacementAbilityAST,
+) -> Option<(i64, &[fineprint_dsl::effect::Instruction])> {
+    let filters = a.matcher.filters.as_ref()?;
+    if a.matcher.event != EventKind::LifeLost
+        || a.optional == Some(true)
+        || has_limited_uses(a)
+        || filters.len() != 1
+        || filters.get("reducesToZero") != Some(&Field::Bool(true))
+        || !matches!(
+            a.matcher.affected,
+            EventSubject::Players(_)
+                | EventSubject::Object(ObjectSelectorAST::Ref(
+                    ReferenceAST::Controller | ReferenceAST::EachOpponent | ReferenceAST::Enchanted
+                ))
+        )
+    {
+        return None;
+    }
+    let (set, then) = match a.replace_with.as_slice() {
+        [ReplacementOp::ModifyEvent { set }] => (set, &[][..]),
+        [
+            ReplacementOp::ModifyEvent { set },
+            ReplacementOp::Instead { instructions },
+        ] => (set, instructions.as_slice()),
+        _ => return None,
+    };
+    match (set.len(), set.get("lifeBecomes")) {
+        (1, Some(Field::Int(n))) if *n > 0 => Some((*n, then)),
+        _ => None,
+    }
+}
+
+/// The member of MODIFY_EVENT by which the entrant may exchange its text box with that of another
+/// permanent that meets the condition.
+const EXCHANGE_TEXT: &str = "exchangeText";
+
 /// The action of a rule by which something else happens instead of a destruction.
 const DESTROYED_INSTEAD: &str = "DESTROYED_INSTEAD";
 
@@ -584,6 +624,8 @@ pub(super) fn dying_rule_fault(rule: &fineprint_dsl::ability::RuleModification) 
 
 /// The filter of a replacement of drawing at least so many cards by one instruction.
 const AT_LEAST: &str = "amountAtLeast";
+/// The filter about the card whose cycling ability would make the player draw (CR 702.29a).
+pub(super) const CYCLING_OF: &str = "cyclingOf";
 
 /// The start of the identifier of an entry replacement that a resolved effect gave to a spell.
 const ENTRY_GRANT: &str = "entry.grant.";
@@ -1390,6 +1432,11 @@ pub(super) struct Entry {
     this_turn: Vec<AbilityAST>,
     /// It is what it copies only until end of turn.
     copy_ends: bool,
+    /// It is what it copies only until it is turned face down.
+    copy_until_down: bool,
+    /// The permanent that it exchanges its text box with, and the text box that it gives.
+    exchanged: Option<ObjectId>,
+    given_text: Option<crate::layers::LayerModification>,
     /// The chosen values. One chosen in secret comes with the player who chose it.
     values: Vec<(String, crate::memory::ChoiceValue, Option<PlayerId>)>,
     counters: Vec<(String, i64)>,
@@ -1419,7 +1466,7 @@ pub(super) struct Entry {
 /// permanent is controlled.
 pub(super) const COUNTER_IF_REVEAL: &str = "counterIfRevealOrControl";
 
-crate::rename::rename_ids!(Entry { copy, values, attached, then } keep { form, becomes, unpaid, controller, loyalty_reduction, transformed, flipped, creature_counters, this_turn, copy_ends, counters, counts, tapped, prepared, begin_day, exile_copied, grants, token, face_down, attacking });
+crate::rename::rename_ids!(Entry { copy, values, attached, then, exchanged } keep { given_text, copy_until_down, form, becomes, unpaid, controller, loyalty_reduction, transformed, flipped, creature_counters, this_turn, copy_ends, counters, counts, tapped, prepared, begin_day, exile_copied, grants, token, face_down, attacking });
 
 impl Entry {
     pub(super) fn enters_face_down(&self) -> bool {
@@ -1434,6 +1481,7 @@ impl Entry {
             && self.copy.is_none()
             && self.form.is_empty()
             && self.becomes.is_empty()
+            && self.exchanged.is_none()
             && !self.transformed
             && !self.flipped
             && self.creature_counters.is_empty()
@@ -1760,6 +1808,45 @@ impl World {
         }
         let id = rule.ability.base.ability_id.clone();
         self.perform_replacement(choices, ctx, &id, instructions)
+    }
+
+    /// CR 614.1a. What the life total of `p` becomes instead of falling to 0 or less, and what
+    /// follows. The first of several rules applies: after it the total isn't 0 or less.
+    pub(super) fn saving_life(&self, p: PlayerId) -> Option<(i64, EntryFollowup)> {
+        let seats = [Some(p), crate::format::paired::partner(&self.game, p)];
+        self.rules_for(EventKind::LifeLost)
+            .into_iter()
+            .find_map(|rule| {
+                let (becomes, instructions) = saves_life(&rule.ability)?;
+                let applies = (seats.iter().flatten()).any(|&s| rule.matches_player(self, s))
+                    && self.rule_condition_holds(&rule);
+                applies.then(|| {
+                    let then = EntryFollowup {
+                        source: rule.source,
+                        controller: rule.controller,
+                        ability: rule.ability.base.ability_id.clone(),
+                        instructions: instructions.to_vec(),
+                        player: p,
+                    };
+                    (becomes, then)
+                })
+            })
+    }
+
+    /// CR 614.6. Carries out what follows the life totals that were replaced.
+    pub(super) fn after_life_saved(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        for done in std::mem::take(&mut self.play.hooks.life_saved) {
+            if self.game_over.is_some() || self.has_lost(done.controller) {
+                continue;
+            }
+            let mut ctx = self.linked_context(done.controller, done.source);
+            ctx.that_player = Some(done.player);
+            self.perform_replacement(choices, ctx, &done.ability, &done.instructions)?;
+        }
+        Ok(())
     }
 
     /// CR 614.1a, 614.6. Carries out what follows the entries of the batch that is over.
@@ -3145,6 +3232,19 @@ impl World {
         })
     }
 
+    /// CR 614.1a. Whether the card that is cycled is one that `rule` is about.
+    fn matches_cycled(&self, rule: &Rule, test: &Field, cycled: Option<ObjectId>) -> bool {
+        let view = cycled.and_then(|id| {
+            crate::interp::InterpEnv::object(self, id)
+                .or_else(|| crate::interp::InterpEnv::lki(self, id))
+        });
+        let (Field::Predicate(test), Some(view)) = (test, view) else {
+            return false;
+        };
+        let ctx = self.linked_context(rule.controller, rule.source);
+        crate::interp::eval_predicate_object(self, &ctx, test, &view) == Ok(true)
+    }
+
     fn replace_draw(
         &mut self,
         p: PlayerId,
@@ -3153,6 +3253,7 @@ impl World {
         let rules = self.rules_for(EventKind::Drawn);
         let resolved: Vec<_> = self.resolved_draw_rules(p).collect();
         let library = self.library(p);
+        let cycled = self.resolving_cycled_card();
         let mut pool: Vec<_> = rules
             .iter()
             .chain(resolved.iter().map(|(rule, _)| rule))
@@ -3161,6 +3262,8 @@ impl World {
                 if !r.matches_player(self, p)
                     || !self.rule_condition_holds(r)
                     || r.filter(AT_LEAST).is_some()
+                    || r.filter(CYCLING_OF)
+                        .is_some_and(|test| !self.matches_cycled(r, test, cycled))
                     || (matches!(r.filter("exceptFirstDraw"), Some(Field::Bool(true)))
                         && self.first_in_own_draw_step(p))
                     || (r.filter(super::past_events::FIRST_THIS_TURN).is_some()
@@ -3207,7 +3310,15 @@ impl World {
             // CR 121.6b, 614.11a. The whole replacement is completed before the next draw.
             if let [ReplacementOp::Instead { instructions }] = rule.ability.replace_with.as_slice()
             {
-                self.run_instead(c, rule, Some(p), instructions)?;
+                let mut ctx = environment::context(rule.controller, rule.source);
+                ctx.that_player = Some(p);
+                if rule.filter(CYCLING_OF).is_some() {
+                    let cycled = cycled.map(crate::interp::Referent::Object);
+                    ctx.bindings
+                        .insert("$cycled".into(), cycled.into_iter().collect());
+                }
+                let id = &rule.ability.base.ability_id;
+                self.perform_replacement(c, ctx, id, instructions)?;
                 return Ok(Some(vec![]));
             }
             let change = |object, to, cause| GameEvent::ZoneChange {
@@ -4404,7 +4515,7 @@ impl World {
     ) -> Result<Entry, Interrupt> {
         // CR 708.3. A spell cast face down enters face down.
         let profile = self.play.cost_layers.get(&object).map(|(mode, _)| mode);
-        let down = profile.filter(|mode| matches!(mode.as_str(), "MORPH" | "DISGUISE"));
+        let down = profile.filter(|mode| super::resolve::face_down_mode(mode));
         let down = down.cloned();
         self.plan_entry_excluding(c, object, controller, None, None, down)
     }
@@ -5118,7 +5229,7 @@ impl World {
                         | ReplacementOp::CopyEntry { .. }
                         | ReplacementOp::EnterAs { .. }
                         | ReplacementOp::Instead { .. }
-                ) || matches!(op, ReplacementOp::ModifyEvent { set } if chosen_opponent(set) || set.contains_key("tapUnlessPayLife") || set.contains_key("tapUnlessReveal") || set.contains_key("tapUnlessBehold") || set.contains_key(COUNTER_IF_REVEAL) || set.contains_key(super::event_clauses::LOOK_AT_HAND))
+                ) || matches!(op, ReplacementOp::ModifyEvent { set } if chosen_opponent(set) || set.contains_key("tapUnlessPayLife") || set.contains_key("tapUnlessReveal") || set.contains_key("tapUnlessBehold") || set.contains_key(COUNTER_IF_REVEAL) || set.contains_key(EXCHANGE_TEXT) || set.contains_key(super::event_clauses::LOOK_AT_HAND))
             };
             let guard = rule
                 .ability
@@ -5332,6 +5443,7 @@ impl World {
                             copy_counters,
                             gains_this_turn,
                             this_turn,
+                            until_face_down,
                             except_if,
                         } => {
                             // CR 614.12, 616.1c, 707.5. The controller
@@ -5486,6 +5598,7 @@ impl World {
                             }
                             plan.this_turn.extend(gains_this_turn.iter().cloned());
                             plan.copy_ends = *this_turn == Some(true);
+                            plan.copy_until_down = *until_face_down == Some(true);
                             // CR 616.1f, 707.5. The initial pool also contains the
                             // donor's printed self-only replacements, normally
                             // hidden by the template check. Replace those with
@@ -5620,6 +5733,42 @@ impl World {
                                 let behold = key == "tapUnlessBehold";
                                 if !self.reveal_on_entry(c, controller, object, filter, behold)? {
                                     plan.tapped = true;
+                                }
+                            }
+                            // CR 612.1, 614.12a. The choice is made before the permanent enters.
+                            if let Some(filter) =
+                                set.get(EXCHANGE_TEXT).filter(|_| plan.exchanged.is_none())
+                            {
+                                let Field::Predicate(filter) = filter else {
+                                    return Err(unsupported("invalid exchange of text boxes"));
+                                };
+                                let world = base.as_deref().unwrap_or(self);
+                                let ctx = self.linked_context(controller, object);
+                                let candidates = self.text_partners(world, &ctx, filter);
+                                let picked = crate::effects::choose_objects(
+                                    self,
+                                    c,
+                                    &ctx,
+                                    crate::effects::ObjectChoice {
+                                        spec: None,
+                                        default_chooser: controller,
+                                        candidates,
+                                        min: 0,
+                                        max: 1,
+                                        cr: "CR 614.12a",
+                                    },
+                                )?;
+                                if let Some(&other) = picked.first() {
+                                    let world = base.as_deref().unwrap_or(self);
+                                    let (theirs, abilities) = world.text_box(other)?;
+                                    rules.retain(|r| !r.self_only() || r.source != object);
+                                    rules.extend(own_entry_rules(object, controller, &abilities));
+                                    // The gained rules are others, also under the same ability ids.
+                                    used.retain(|(source, _)| *source != object);
+                                    plan.given_text = Some(projected.text_box(entrant)?.0);
+                                    plan.exchanged = Some(other);
+                                    let layer = fineprint_dsl::ability::Layer::L3;
+                                    plan.becomes.push((layer, theirs));
                                 }
                             }
                             if set.contains_key(super::event_clauses::LOOK_AT_HAND) {
@@ -6270,6 +6419,44 @@ impl World {
     }
 
     /// CR 611.2c, 614.12. Makes `id` what the effect that moved it says from its entry on.
+    /// The permanents in `world` that the entrant of `ctx` can exchange its text box with.
+    fn text_partners(
+        &self,
+        world: &World,
+        ctx: &crate::interp::EvalContext,
+        filter: &fineprint_dsl::expr::PredicateAST,
+    ) -> Vec<ObjectId> {
+        let mut candidates = world.permanents.ids();
+        candidates.retain(|&id| {
+            Some(id) != ctx.source
+                && self.permanents.get(id).is_some()
+                && crate::interp::InterpEnv::object(world, id).is_some_and(|view| {
+                    crate::interp::eval_predicate_object(world, ctx, filter, &view) == Ok(true)
+                })
+        });
+        candidates
+    }
+
+    /// The copy effect `effect` on `id` ends when `id` is turned face down.
+    fn end_copy_face_down(
+        &mut self,
+        id: ObjectId,
+        effect: fineprint_base::ids::EffectId,
+    ) -> Result<(), Interrupt> {
+        let controller = self
+            .live_controller(id)
+            .ok_or_else(|| failure("missing entrant".into()))?;
+        let face_up = serde_json::from_value(serde_json::json!({
+            "pred":"COMPARE","cmp":"EQ","rhs":{"LITERAL":0},
+            "lhs":{"COUNT":{"zones":["BATTLEFIELD"],"op":"AND","conditions":[
+                {"pred":"SAME_AS","ref":"SELF"},{"pred":"FACE_DOWN"}]}}}))
+        .map_err(|e| failure(e.to_string()))?;
+        let hook = crate::effects::ExpiryHook::WhilePredicateHolds(face_up);
+        let ctx = self.linked_context(controller, id);
+        self.expire_in_context(effect, hook, ctx);
+        Ok(())
+    }
+
     fn install_entry_changes(
         &mut self,
         id: ObjectId,
@@ -6607,6 +6794,9 @@ impl World {
                     crate::effects::ExpiryHook::EndOfTurnCleanup,
                 );
             }
+            if plan.copy_until_down {
+                self.end_copy_face_down(id, effect)?;
+            }
             // CR 707.2. The original can have left in the same batch; its values stay.
             if self.zones.object(copied).is_some() {
                 self.execute_one(GameEvent::BecomeCopy { object: id, copied })?;
@@ -6617,6 +6807,11 @@ impl World {
         }
         self.install_entry_form(id, &plan.form)?;
         self.install_entry_changes(id, &plan.becomes)?;
+        if let (Some(other), Some(text)) = (plan.exchanged, &plan.given_text)
+            && self.permanents.get(other).is_some()
+        {
+            self.install_entry_change(other, fineprint_dsl::ability::Layer::L3, text)?;
+        }
         // CR 614.12, 732.1. Commit the designation only if the
         // permanent entered. Simultaneous entries cannot restart day.
         if plan.begin_day {

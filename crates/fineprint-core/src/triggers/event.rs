@@ -215,6 +215,7 @@ pub(crate) fn subject_shape(kind: EventKind) -> SubjectShape {
         | K::Firebend
         | K::Airbend
         | K::Investigated
+        | K::TargetsChosen
         | K::EmpoweredAlly
         | K::ChanceDecided
         | K::Learned
@@ -252,6 +253,7 @@ pub(crate) fn subject_shape(kind: EventKind) -> SubjectShape {
         | K::Trained
         | K::Evolved
         | K::Fought
+        | K::WonFight
         | K::Blight
         | K::Mutated
         | K::ChaosEnsues
@@ -521,9 +523,14 @@ fn own_trigger_events(executed: &ExecutedEvent, lki: &LkiStore, out: &mut Vec<Tr
                         Outcome::DamageWithLifeLoss { lost } => lost,
                         _ => *amount,
                     };
-                    TriggerEvent::new(vec![EventKind::LifeLost])
+                    // The total can become more than it was.
+                    let kind = match lost {
+                        ..0 => EventKind::LifeGained,
+                        _ => EventKind::LifeLost,
+                    };
+                    TriggerEvent::new(vec![kind])
                         .with_player(*p)
-                        .with_int("amount", lost)
+                        .with_int("amount", lost.saturating_abs())
                         .with_object(*source, *source)
                         .with_field("recipient", recipient)
                 }

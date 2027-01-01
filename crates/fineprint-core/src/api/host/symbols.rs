@@ -43,7 +43,7 @@ fn symbols(nodes: &[CostAST]) -> impl Iterator<Item = ManaSymbol> + '_ {
     fn visit<'a>(node: &'a CostAST, top: bool, out: &mut Vec<&'a [ManaSymbol]>) {
         match node {
             CostAST::PayMana { mana } if top => out.push(mana.symbols()),
-            CostAST::Waterbend { mana } => out.push(mana.symbols()),
+            CostAST::Waterbend { mana, .. } => out.push(mana.symbols()),
             CostAST::Composite { costs } => {
                 costs.iter().for_each(|cost| visit(cost, false, out));
             }
@@ -65,6 +65,69 @@ pub(super) fn mana_x_count(mana: &fineprint_dsl::mana::ManaCostDSL) -> u64 {
         .iter()
         .filter(|&&symbol| is_x(symbol))
         .count() as u64
+}
+
+/// CR 118.3a, 107.3b. Whether mana in `pool` could pay `cost`, whatever it can be spent on. An
+/// {X} is 0, and no life is paid for a symbol.
+pub(super) fn mana_pays(
+    pool: &crate::mana::ManaPool,
+    cost: &fineprint_dsl::mana::ManaCostDSL,
+) -> bool {
+    use ManaSymbol as S;
+    fn part(color: fineprint_dsl::mana::Color) -> crate::casting::ManaComponent {
+        use fineprint_dsl::mana::Color as C;
+        let mut one = crate::casting::ManaComponent::default();
+        *match color {
+            C::White => &mut one.white,
+            C::Blue => &mut one.blue,
+            C::Black => &mut one.black,
+            C::Red => &mut one.red,
+            C::Green => &mut one.green,
+        } = 1;
+        one
+    }
+    fn generic(n: u32) -> crate::casting::ManaComponent {
+        crate::casting::ManaComponent {
+            generic: n.into(),
+            ..Default::default()
+        }
+    }
+    let mut totals = std::collections::BTreeSet::from([crate::casting::ManaComponent::default()]);
+    for symbol in cost.symbols() {
+        let ways = match *symbol {
+            S::Generic(n) => vec![generic(n)],
+            S::Colored(c) | S::LifePaid(c) => vec![part(c)],
+            S::Hybrid(a, b) | S::HybridLifePaid(a, b) => vec![part(a), part(b)],
+            S::GenericHybrid(n, c) => vec![generic(n), part(c)],
+            S::Variable(_) => continue,
+            S::Snow => vec![crate::casting::ManaComponent {
+                snow: 1,
+                ..Default::default()
+            }],
+            S::Colorless => vec![crate::casting::ManaComponent {
+                colorless: 1,
+                ..Default::default()
+            }],
+            S::ColorlessHybrid(c) => vec![
+                crate::casting::ManaComponent {
+                    colorless: 1,
+                    ..Default::default()
+                },
+                part(c),
+            ],
+        };
+        totals = (totals.iter())
+            .flat_map(|total| {
+                ways.iter().map(move |way| {
+                    let mut sum = *total;
+                    sum.add(way);
+                    sum
+                })
+            })
+            .collect();
+    }
+    let any = crate::mana::SpendPurpose::default();
+    (totals.iter()).any(|total| crate::mana::plan_payment(pool, total, &any).is_some())
 }
 
 /// Whether this mana cost has an {X}.
@@ -288,7 +351,7 @@ fn announce_waterbend(
     answers: &mut std::slice::Iter<'_, u32>,
 ) -> Option<u64> {
     match node {
-        CostAST::Waterbend { mana }
+        CostAST::Waterbend { mana, .. }
             if mana
                 .symbols()
                 .iter()
@@ -651,7 +714,9 @@ impl World {
         modes: &[u32],
         costs: &CostChoice,
     ) -> Vec<CostAST> {
-        self.payable_with_life(req.caster, self.added_nodes(req, modes, costs))
+        let mut nodes = self.added_nodes(req, modes, costs);
+        nodes.extend(self.increases_for_life(req));
+        self.payable_with_life(req.caster, nodes)
     }
 
     fn added_nodes(&self, req: &CastRequest, modes: &[u32], costs: &CostChoice) -> Vec<CostAST> {
@@ -908,7 +973,9 @@ impl World {
     pub(super) fn x_capacity(&self, p: PlayerId, nodes: &[CostAST]) -> u64 {
         let mut n = self.available_pool(p, None).len();
         if has_waterbend(nodes) {
-            n += self.waterbend_tappers(p).len();
+            n += self
+                .waterbend_tappers(p, crate::keywords::creatures_pay(nodes))
+                .len();
         }
         n as u64
     }

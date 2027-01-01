@@ -110,6 +110,7 @@ fn operation(m: &LayerModification) -> &'static str {
         M::SwitchPt => "SWITCH_PT",
         M::GrantScavengeAtManaCost => "GRANT_SCAVENGE_AT_MANA_COST",
         M::SetName(_) => "SET_NAME",
+        M::AddNames(_) => "ADD_CARD_NAMES",
         M::InsertNameSticker { .. } => "INSERT_NAME_STICKER",
         M::SetSourceController => "SET_SOURCE_CONTROLLER",
     }

@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(test)]
 mod checks;
+mod fate;
 
 /// Emit a canonical, pinned `.pzl` with a prepaid subject in hand. The host
 /// validates explicit ability zones against the layout and resolves the spell
@@ -77,6 +78,25 @@ fn exiles_others(op: &fineprint_dsl::effect::Instruction) -> bool {
     }
 }
 
+/// Whether `op` changes cards for the rest of the game and leaves them where they are.
+fn changes_forever(op: &fineprint_dsl::effect::Instruction) -> bool {
+    matches!(op, fineprint_dsl::effect::Instruction::NativeEffect(native)
+        if native.id == "native.digital"
+            && native.params.get("kind").and_then(Value::as_str) == Some("PERPETUAL"))
+}
+
+/// Whether `test` asks for an object that the caster controls.
+fn casters_own(test: &fineprint_dsl::expr::PredicateAST) -> bool {
+    use fineprint_dsl::expr::{PlayerSelectorAST, PredicateAST, ReferenceAST};
+    match test {
+        PredicateAST::And(all) => all.iter().any(casters_own),
+        PredicateAST::ControlledBy { player } | PredicateAST::OwnedBy { player } => {
+            *player == PlayerSelectorAST::Ref(ReferenceAST::Controller)
+        }
+        _ => false,
+    }
+}
+
 // A spell can put other cards in the same graveyard before it finishes resolving.
 // In that case check both the move and the final presence of the subject.
 fn may_fill_graveyard(ability: &AbilityAST) -> bool {
@@ -121,10 +141,23 @@ fn may_fill_graveyard(ability: &AbilityAST) -> bool {
     let stays = spell.effect.iter().any(|op| {
         matches!(
             op,
-            Instruction::CreateContinuousEffect { .. } | Instruction::Unless { .. }
-        )
+            Instruction::CreateContinuousEffect { .. }
+                | Instruction::Unless { .. }
+                // The trial player declines what is optional.
+                | Instruction::May { .. }
+        ) || changes_forever(op)
     });
     use fineprint_dsl::expr::{ObjectSelectorAST, Zone};
+    // CR 608.1. A spell of the caster's that a copy leaves on the stack resolves after this one.
+    let slots = spell.modes.iter().flat_map(|set| &set.modes);
+    let slots = slots.flat_map(|mode| mode.targets.iter().flatten());
+    if (slots.chain(spell.targets.iter().flatten())).any(|slot| {
+        matches!(&slot.selector, ObjectSelectorAST::Filter(f)
+            if f.zones.as_ref().is_some_and(|zones| zones.contains(&Zone::Stack))
+                && f.predicate.as_deref().is_some_and(casters_own))
+    }) {
+        return true;
+    }
     if spell
         .modes
         .iter()
@@ -193,29 +226,13 @@ fn stack_to_library(ability: &AbilityAST) -> bool {
 // replacement, independently of the resulting game state.
 fn entry_keywords(ability: &AbilityAST) -> Option<Vec<String>> {
     use fineprint_dsl::{
-        ability::{EventKind, EventSubject, FilterValue, ReplacementOp},
+        ability::{EventKind, FilterValue, ReplacementOp},
         choice::ChoiceCandidates,
-        expr::{ObjectSelectorAST, ReferenceAST, ValueExpressionAST},
+        expr::ValueExpressionAST,
     };
     let AbilityAST::Replacement(a) = ability else {
         return None;
     };
-    if a.matcher.event == EventKind::Enters
-        && let [ReplacementOp::ModifyEvent { set }] = a.replace_with.as_slice()
-        && !set.contains_key("counterMultiplier")
-        && a.base.condition.is_none()
-        && matches!(
-            a.matcher.affected,
-            EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::SelfRef))
-        )
-        && a.matcher.filters.as_ref().is_none_or(|f| f.is_empty())
-        && set.len() == 2
-        && let Some(FilterValue::Name(kind)) = set.get("counterKind")
-        && let Some(FilterValue::Int(1..)) = set.get("amount").or_else(|| set.get("counterCount"))
-    {
-        let keyword = fineprint_core::layers::keyword_counter_keyword(kind)?;
-        return Some(vec![fineprint_core::layers::keyword_id(keyword)]);
-    }
     let [
         ReplacementOp::Choose { choice, store },
         ReplacementOp::ModifyEvent { set },
@@ -363,6 +380,13 @@ fn unpaid_entry(ability: &AbilityAST) -> bool {
         && matches!(set.get("paymentCount"),Some(FilterValue::Int(n)) if *n>0)
 }
 
+/// Whether the permanent makes cards outside the game as it enters.
+fn makes_cards_on_entry(ability: &AbilityAST) -> bool {
+    use fineprint_dsl::ability::EventKind;
+    matches!(ability, AbilityAST::Replacement(rule) if rule.matcher.event == EventKind::Enters)
+        && serde_json::to_string(ability).is_ok_and(|text| text.contains("\"native.digital\""))
+}
+
 // A draft must see the same sealed spellbook entries when its exported
 // scenario is loaded in a fresh host. Include them as real library cards.
 fn generate(
@@ -424,7 +448,11 @@ fn generate(
     }
     // Registration observes the entrant before the first state-based actions. The
     // exported scenario also observes its subsequent move to the graveyard.
-    let dies = !plan.placement
+    let starves = !plan.placement
+        && plan.destination == ZoneKind::Battlefield
+        && battlefield.is_empty()
+        && fate::enters_without_loyalty(definition);
+    let shrinks = !plan.placement
         && plan.destination == ZoneKind::Battlefield
         && plan.result.card_types.contains("Creature")
         && plan
@@ -433,28 +461,43 @@ fn generate(
             .as_ref()
             .and_then(fineprint_core::layers::literal_of)
             .is_some_and(|n| n <= 0);
-    let exiled = plan.destination == ZoneKind::Graveyard
-        && plan.result.abilities.iter().any(|a| match a {
-            AbilityAST::Keyword(k) => matches!(k.keyword.as_str(), "REBOUND" | "PARADIGM"),
-            AbilityAST::Spell(s) => {
-                coin_destination(a, Zone::Exile)
-                    || s.effect.iter().any(|op| {
-                        // CR 725.1b, 725.2b. Ending the turn or combat exiles
-                        // everything on the stack, including this resolving spell.
-                        ends_turn(op)
-                // The trial casts on the caster's own turn.
-                || matches!(op, Instruction::If { cond, then, .. }
-                    if caster_turn(cond) && then.iter().any(ends_turn))
-                || exiles_itself(op)
-                    })
-            }
-            _ => false,
-        });
+    let dies = starves || shrinks;
     use fineprint_dsl::{
         effect::Instruction,
         expr::{ObjectSelectorAST, ReferenceAST, Zone},
     };
-    let returned = plan.destination == ZoneKind::Graveyard && plan.result.abilities.iter().any(|ability| {
+    // The cards that the spell can find in a hand or library are the subject's own unless it
+    // names others or can bring one there.
+    let targets = |a: &AbilityAST| matches!(a, AbilityAST::Spell(s) if s.targets.is_some() || s.modes.is_some());
+    let alone =
+        library.len() == 2 && battlefield.is_empty() && !plan.result.abilities.iter().any(targets);
+    let fate = (plan.destination == ZoneKind::Graveyard)
+        .then(|| fate::own_destination(definition, &plan.result.abilities, alone))
+        .flatten();
+    // What else the spell puts into that graveyard is exiled as well.
+    let buried_too =
+        plan.result.abilities.iter().any(
+            |a| matches!(a, AbilityAST::Spell(s) if s.effect.iter().any(fate::exiles_the_buried)),
+        );
+    let exiled = fate == Some(Zone::Exile)
+        || plan.destination == ZoneKind::Graveyard
+            && plan.result.abilities.iter().any(|a| match a {
+                AbilityAST::Keyword(k) => matches!(k.keyword.as_str(), "REBOUND" | "PARADIGM"),
+                AbilityAST::Spell(s) => {
+                    coin_destination(a, Zone::Exile)
+                        || s.effect.iter().any(|op| {
+                            // CR 725.1b, 725.2b. Ending the turn or combat exiles
+                            // everything on the stack, including this resolving spell.
+                            ends_turn(op)
+                // The trial casts on the caster's own turn.
+                || matches!(op, Instruction::If { cond, then, .. }
+                    if caster_turn(cond) && then.iter().any(ends_turn))
+                || exiles_itself(op)
+                        })
+                }
+                _ => false,
+            });
+    let returned = fate == Some(Zone::Hand) || plan.destination == ZoneKind::Graveyard && plan.result.abilities.iter().any(|ability| {
         coin_destination(ability,Zone::Hand) ||
         matches!(ability, AbilityAST::Spell(spell) if spell.effect.iter().any(|op| matches!(op,
             Instruction::Move { objects: ObjectSelectorAST::Ref(ReferenceAST::SelfRef), to_zone: Zone::Hand, .. }
@@ -463,7 +506,7 @@ fn generate(
     // CR 608.2. An instruction moving the spell itself off the stack
     // takes precedence over its usual destination. Assert that exact
     // movement even when the rest of the library is shuffled or searched.
-    let shuffled = plan.destination == ZoneKind::Graveyard && plan.result.abilities.iter().any(|ability| {
+    let shuffled = fate == Some(Zone::Library) || plan.destination == ZoneKind::Graveyard && plan.result.abilities.iter().any(|ability| {
         (!exiled && !returned && stack_to_library(ability)) ||
         matches!(ability, AbilityAST::Spell(spell) if spell.effect.iter().any(|op| matches!(op,
             Instruction::Move { objects: ObjectSelectorAST::Ref(ReferenceAST::SelfRef), to_zone: Zone::Library, .. }
@@ -477,13 +520,12 @@ fn generate(
     let discarded = returned && plan.result.abilities.iter().any(discards_returned_spell);
     let mut abilities = observed
         .iter()
-        .map(|a| match a {
-            AbilityAST::Keyword(k) => fineprint_core::layers::keyword_id(&k.keyword),
-            other => other.kind().into(),
-        })
+        .map(fate::ability_name)
         .collect::<BTreeSet<_>>();
     if !dies && !plan.placement && plan.destination == ZoneKind::Battlefield {
         abilities.extend(observed.iter().filter_map(entry_keywords).flatten());
+        abilities.extend(observed.iter().flat_map(fate::counter_keywords));
+        abilities.extend(observed.iter().flat_map(fate::form_abilities));
     }
     let step = |who: &str, action: &str| json!({"expect":{"chooser":who,"choiceType":"PRIORITY_ACTION"},"answer":{"type":action}});
     let mut script = if plan.land {
@@ -599,6 +641,11 @@ fn generate(
         // ability between the preview and the replay (CR 604.3, 704.5f).
         doc["players"][0]["zones"]["library"] = json!([]);
         doc["players"][1]["zones"] = json!({});
+        // CR 614.12. What it makes as it enters has to be known, like the cards that a spell makes.
+        if plan.result.abilities.iter().any(makes_cards_on_entry) {
+            let made = library.iter().filter(|card| **card != id);
+            doc["players"][1]["zones"]["library"] = json!(made.collect::<Vec<_>>());
+        }
     }
     if combat {
         doc["turn"]["phase"] = json!("COMBAT");
@@ -625,9 +672,10 @@ fn generate(
         doc["assertions"][0] = json!({"kind":"zone","zone":zone,"owner":"p1","order":"includes","contents":["subject"]});
     }
     if exiled
-        && plan.result.abilities.iter().any(
-            |a| matches!(a, AbilityAST::Spell(spell) if spell.effect.iter().any(exiles_others)),
-        )
+        && plan.result.abilities.iter().any(|a| {
+            matches!(a, AbilityAST::Spell(spell) if spell.effect.iter().any(exiles_others))
+                || buried_too && may_fill_graveyard(a)
+        })
     {
         doc["assertions"][0]["order"] = json!("includes");
     }

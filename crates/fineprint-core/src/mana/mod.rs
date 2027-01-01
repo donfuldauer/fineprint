@@ -112,8 +112,8 @@ pub use autotap::{
     SEARCH_BUDGET, preview_auto_tap, preview_auto_tap_on,
 };
 pub(crate) use autotap::{auto_taps_on, output_max, preview_auto_tap_with};
+pub(crate) use plan::{FREE_SYMBOLS, as_colorless_tag, distinct_colors_tag};
 pub use plan::{PaymentPlan, plan_payment, spend};
-pub(crate) use plan::{as_colorless_tag, distinct_colors_tag};
 pub use pool::ManaPool;
 
 /// The purpose tag of a spell that no mana can be spent to cast (CR 106.6, 118.3).

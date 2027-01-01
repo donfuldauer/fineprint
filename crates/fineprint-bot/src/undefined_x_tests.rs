@@ -41,6 +41,8 @@ fn req_api_002_bot_chooses_an_undefined_x() {
     let [lose, aimed] = [lose, aimed].map(|a| format!("{{{enters},{a}}}"));
     let cards = [card("test.lose", &lose), card("test.aimed", &aimed)];
     let deck = DeckSubmission {
+        leader_colors: Default::default(),
+        card_colors: Default::default(),
         sticker_sheets: Vec::new(),
         command_zone: vec![],
         main: cards

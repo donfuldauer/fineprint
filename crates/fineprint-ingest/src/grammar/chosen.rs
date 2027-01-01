@@ -274,6 +274,10 @@ pub(super) fn link(lines: &mut [ParsedAbility]) -> Vec<usize> {
     if kinds.is_empty() && lines.iter().any(notes) {
         kinds.push(ChoiceKind::CreatureType);
     }
+    if kinds.is_empty() {
+        let keepers = lines.iter().filter(|line| keeps_chosen_type(line));
+        kinds.extend(keepers.map(|_| ChoiceKind::CreatureType));
+    }
     // A choice of two types keeps the second under a key of its own.
     let two = Some(fineprint_dsl::expr::ValueExpressionAST::Literal(2));
     let second = lines.iter().flat_map(|line| &line.ast).any(|a| {
@@ -313,6 +317,20 @@ pub(super) fn link(lines: &mut [ParsedAbility]) -> Vec<usize> {
         }
     }
     orphans
+}
+
+/// CR 607.2d. Whether an instruction of the line has a creature type chosen and keeps it.
+fn keeps_chosen_type(line: &super::ParsedAbility) -> bool {
+    let Ok(mut v) = serde_json::to_value(&line.ast) else {
+        return false;
+    };
+    let mut found = false;
+    walk(&mut v, &mut |map| {
+        let params = map.get("params");
+        found |= map.get("id").is_some_and(|id| id == "native.choice.store")
+            && params.is_some_and(|p| p["store"] == TYPE && p["choice"]["kind"] == "CREATURE_TYPE");
+    });
+    found
 }
 
 /// CR 601.2b, 607.2d. Whether the line is a cost paid by several objects of one creature type: that

@@ -492,6 +492,45 @@ fn req_ing_010_aura_restrictions() {
     }
 }
 
+/// REQ-FMT-004, REQ-ING-010a. CR 614.12. A permanent can make a card as it enters.
+#[test]
+fn cards_made_on_entry_are_in_the_scenario() {
+    use fineprint_core::api::{IRulesEngine, RulesEngine};
+    let other = vanilla();
+    let catalog = BTreeMap::from([(other.card_def_id.clone(), other.clone())]);
+    for kind in ["Land", "Artifact"] {
+        let mut subject = CardDefinitionDSL::from_json(include_bytes!(
+            "../../../../tests/fixtures/cards/layouts/digital_draft.json"
+        ))
+        .unwrap();
+        let face = &mut subject.faces[0];
+        face.card_types = vec![kind.into()];
+        if kind == "Land" {
+            face.mana_cost = None;
+        }
+        face.abilities = vec![
+            serde_json::from_value(json!({
+                "kind":"REPLACEMENT","abilityId":"enters",
+                "match":{"event":"ENTERS","affected":{"ref":"SELF"}},
+                "replaceWith":[{"op":"INSTEAD","instructions":[
+                    {"op":"FOLLOW_MOVE","bind":"$d","body":[
+                        {"op":"NATIVE_EFFECT","id":"native.digital","version":1,"params":{
+                            "kind":"DRAFT","spellbook":"book","pool":[other.card_def_id]}},
+                        {"op":"MOVE","objects":{"ref":"BOUND","var":"$d"},"toZone":"EXILE",
+                            "faceDown":true}]}]}]
+            }))
+            .unwrap(),
+        ];
+        let subject = subject.seal().unwrap();
+        run_with_catalog(&subject, &catalog).unwrap();
+        let mut engine = RulesEngine::new();
+        let report = engine.register_card_definitions(vec![subject.clone(), other.clone()]);
+        assert!(report.rejected.is_empty(), "{report:?}");
+        let status = engine.card_definition(&subject.card_def_id).unwrap();
+        assert_eq!(status.support_status, subject.support_status, "{kind}");
+    }
+}
+
 /// REQ-FMT-004, REQ-ING-010a. Dependencies are pinned even in repeated and
 /// optional actions, with no extra copies of the subject used as substitutes.
 #[test]
@@ -1002,4 +1041,283 @@ fn req_ing_010_land_entry_unpaid_reaches_the_graveyard() {
         );
         assert_eq!(doc["script"][0]["answer"]["type"], "PLAY_LAND");
     }
+}
+
+/// A sorcery with these abilities.
+fn sorcery(abilities: Value) -> CardDefinitionDSL {
+    let mut d = vanilla();
+    let f = &mut d.faces[0];
+    f.card_types = vec!["Sorcery".into()];
+    f.subtypes.clear();
+    (f.power, f.toughness) = (None, None);
+    f.abilities = serde_json::from_value(abilities).unwrap();
+    d.seal().unwrap()
+}
+
+/// The generated scenario of `d`, which its replay has passed.
+fn replayed(d: &CardDefinitionDSL) -> Value {
+    let bytes = run_smoke(d).unwrap_or_else(|e| panic!("{:?}: {e}", d.faces[0].abilities));
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+/// REQ-ING-010a. Where a spell ends follows from what the scenario settles: numbers that it
+/// remembers, votes, the number of its casts and rules about the graveyard.
+#[test]
+fn req_ing_010_settled_destination_of_the_spell() {
+    let me = json!({"ref":"CONTROLLER"});
+    let own = |zone: &str| json!({"op":"MOVE","objects":{"ref":"SELF"},"toZone":zone});
+    let is = |cmp: &str, key: &str, n: i64| json!({"pred":"COMPARE","cmp":cmp,"lhs":{"MEMORY":key},"rhs":{"LITERAL":n}});
+    let spell = |effect: Value| json!({"kind":"SPELL","abilityId":"run","effect":effect});
+    let vote = json!({"op":"VOTE","controllerFirst":true,"voters":{"players":"ALL_PLAYERS"},"store":"test.vote",
+        "choice":{"chooser":me,"kind":"MODE","candidates":{"ENUM":["leave","stay"]}}});
+    let ahead = |a: i64, b: i64| {
+        json!({"pred":"COMPARE","cmp":"GT","lhs":{"MEMORY":format!("test.vote.count.{a}")},
+            "rhs":{"MEMORY":format!("test.vote.count.{b}")}})
+    };
+    let gain = json!({"op":"GAIN_LIFE","player":me,"amount":{"LITERAL":1}});
+    let note = |n: i64| json!({"op":"REMEMBER","key":"n","into":"MEMORY","value":{"LITERAL":n}});
+    let found = |kind: &str| {
+        json!({"op":"IF","cond":{"pred":"COMPARE","cmp":"GE","rhs":{"LITERAL":1},"lhs":{"COUNT":
+            {"zones":["LIBRARY"],"pred":"HAS_CARD_TYPE","value":{"name":kind}}}},"then":[note(1)]})
+    };
+    let each = |body: Value| json!({"op":"FOR_EACH","iterator":{"players":"ALL_PLAYERS"},"bind":"$p","body":[body]});
+    let last = json!({"op":"IF","cond":is("EQ", "n", 0),"then":[own("HAND")]});
+    let rule = |who: Value| {
+        json!({"op":"CREATE_CONTINUOUS_EFFECT","duration":{"kind":"UNTIL_END_OF_TURN"},
+            "effects":[{"type":"RULE","kind":"ZONE_RULE","action":"GRAVEYARD_TO_EXILE","players":who}]})
+    };
+    let discard = json!({"op":"MILL","player":me,"count":{"LITERAL":1}});
+    let pick = json!({"op":"CHOOSE_FROM","bind":"$c","choice":{"chooser":me,"kind":"OBJECTS",
+        "candidates":{"SELECTOR":{"zones":["GRAVEYARD"],"pred":"IS_CREATURE"}},
+        "min":{"LITERAL":0},"max":{"LITERAL":1}},"body":[gain, own("EXILE")]});
+    let name = &vanilla().faces[0].name;
+    let again = |n: i64| {
+        let cond = is("GE", &format!("controller.spellsCastThisGame.{name}"), n);
+        json!({"op":"IF","cond":{"op":"AND","conditions":[is("EQ", "source.castFromHand", 1), cond]},
+            "then":[gain],"else":[own("LIBRARY"), gain]})
+    };
+    let both = json!({"op":"MOVE","toZone":"LIBRARY","position":"TOP","objects":{"op":"OR",
+        "zones":["STACK","GRAVEYARD"],"conditions":[{"pred":"SAME_AS","ref":"SELF"},
+        {"pred":"IS_CREATURE"}]}});
+    let shuffle = json!({"op":"SHUFFLE","player":me});
+    for (abilities, zone) in [
+        (
+            json!([spell(
+                json!([vote, {"op":"IF","cond":ahead(0, 1),"then":[own("EXILE")]}])
+            )]),
+            "exile",
+        ),
+        (
+            json!([spell(
+                json!([vote, {"op":"IF","cond":ahead(1, 0),"then":[own("EXILE")]}])
+            )]),
+            "graveyard",
+        ),
+        (
+            json!([spell(json!([note(0), each(found("Creature")), last]))]),
+            "hand",
+        ),
+        (json!([spell(json!([pick]))]), "exile"),
+        (json!([spell(json!([again(2)]))]), "library"),
+        (json!([spell(json!([both, shuffle]))]), "library"),
+        (
+            json!([spell(json!([gain])), {"kind":"SPELL","abilityId":"rule","effect":[rule(me.clone())]}]),
+            "exile",
+        ),
+        (json!([spell(json!([rule(me.clone()), discard]))]), "exile"),
+        (
+            json!([spell(json!([rule(json!({"ref":"EACH_OPPONENT"}))]))]),
+            "graveyard",
+        ),
+    ] {
+        let doc = replayed(&sorcery(abilities.clone()));
+        let end = &doc["assertions"][0];
+        assert_eq!(end["zone"], zone, "{abilities}");
+        assert_eq!(end["contents"], json!(["subject"]), "{abilities}");
+        let to = &doc["assertions"][2]["events"][1]["fields"]["to"];
+        assert_eq!(*to, zone.to_uppercase(), "{abilities}");
+    }
+    // The library holds a card of the spell's own type, so the number is no longer 0.
+    let doc: Value = serde_json::from_slice(
+        &smoke(&sorcery(json!([spell(json!([
+            note(0),
+            each(found("Sorcery")),
+            last
+        ]))])))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(doc["assertions"][0]["zone"], "graveyard");
+}
+
+/// REQ-ING-010a. Cards that the spell leaves where they are, or spells of the caster's that resolve
+/// after it, share its graveyard. Nothing else loosens the assertion.
+#[test]
+fn req_ing_010_cards_that_stay_beside_the_spell() {
+    let me = json!({"ref":"CONTROLLER"});
+    let slot = |zone: &str, kind: &str, who: &str| {
+        json!([{"slot":0,"min":1,"max":1,"selector":{"zones":[zone],"op":"AND","conditions":[
+            {"pred":"HAS_CARD_TYPE","value":{"name":kind}},{"pred":who,"player":me}]}}])
+    };
+    let target = json!({"ref":"TARGET","slot":0});
+    let copy = json!({"op":"COPY_SPELL_OR_ABILITY","objects":target,"newTargets":true});
+    let declined = json!({"op":"MAY","player":me,"body":[
+        {"op":"MOVE","objects":target,"toZone":"LIBRARY","position":"TOP"}]});
+    let forever = json!({"op":"NATIVE_EFFECT","id":"native.digital","version":1,
+        "params":{"kind":"PERPETUAL","objects":target,"power":1,"toughness":1}});
+    let taken = json!({"op":"MOVE","objects":target,"toZone":"HAND"});
+    let mine = slot("GRAVEYARD", "Creature", "OWNED_BY");
+    let answered = slot("STACK", "Instant", "CONTROLLED_BY");
+    for (targets, effect, order) in [
+        (&answered, &copy, json!("includes")),
+        (&mine, &declined, json!("includes")),
+        (&mine, &forever, json!("includes")),
+        (&mine, &taken, Value::Null),
+    ] {
+        let mut d = sorcery(
+            json!([{"kind":"SPELL","abilityId":"run","targets":targets,"effect":[effect]}]),
+        );
+        d.digital_only = effect == &forever;
+        let doc = replayed(&d.seal().unwrap());
+        assert_eq!(doc["assertions"][0]["order"], order, "{effect}");
+        assert_eq!(doc["assertions"][0]["zone"], "graveyard");
+    }
+}
+
+/// REQ-ING-010a. A luminary without a single loyalty counter goes to the graveyard at once, and the
+/// host of an Aura that sizes it by its mana value survives.
+#[test]
+fn req_ing_010_permanents_that_live_or_die_by_a_number() {
+    let lands = json!({"op":"AND","conditions":[{"pred":"HAS_CARD_TYPE","value":{"name":"Land"}},
+        {"pred":"CONTROLLED_BY","player":{"ref":"CONTROLLER"}}]});
+    let itself = json!({"pred":"HAS_CARD_TYPE","value":{"name":"Luminary"}});
+    for (set, zone) in [
+        (
+            json!({"counterMultiplier":"MATCHING_PERMANENTS","counterFilter":lands}),
+            "graveyard",
+        ),
+        (
+            json!({"counterMultiplier":"VALUE","counterValue":{"MEMORY":"controller.commandCasts"}}),
+            "graveyard",
+        ),
+        (json!({}), "battlefield"),
+    ] {
+        let mut set = set;
+        set["counterKind"] = json!("loyalty");
+        set["counterCount"] = json!(1);
+        let mut d = vanilla();
+        let f = &mut d.faces[0];
+        f.card_types = vec!["Luminary".into()];
+        f.subtypes.clear();
+        (f.power, f.toughness, f.loyalty) = (None, None, Some(0));
+        f.abilities = serde_json::from_value(json!([{"kind":"REPLACEMENT","abilityId":"count",
+            "match":{"event":"ENTERS","affected":{"ref":"SELF"}},
+            "replaceWith":[{"op":"MODIFY_EVENT","set":set}]}]))
+        .unwrap();
+        let doc = replayed(&d.seal().unwrap());
+        assert_eq!(doc["assertions"][0]["zone"], zone, "{set}");
+    }
+    // It counts itself or not, depending on the moment: nothing is foretold.
+    let rule = json!([{"kind":"REPLACEMENT","abilityId":"count",
+        "match":{"event":"ENTERS","affected":{"ref":"SELF"}},"replaceWith":[{"op":"MODIFY_EVENT",
+        "set":{"counterKind":"loyalty","counterCount":1,"counterMultiplier":"MATCHING_PERMANENTS",
+            "counterFilter":itself}}]}]);
+    let mut d = vanilla();
+    d.faces[0].card_types = vec!["Luminary".into()];
+    d.faces[0].loyalty = Some(0);
+    d.faces[0].abilities = serde_json::from_value(rule).unwrap();
+    assert!(!fate::enters_without_loyalty(&d));
+
+    let mut d = vanilla();
+    let f = &mut d.faces[0];
+    f.card_types = vec!["Enchantment".into()];
+    f.subtypes = vec!["Aura".into()];
+    (f.power, f.toughness) = (None, None);
+    let size = json!({"ATTR":{"ref":"AFFECTED","attr":"MANA_VALUE"}});
+    f.abilities = serde_json::from_value(json!([
+        {"kind":"KEYWORD","abilityId":"host","keyword":"ENCHANT",
+            "params":{"object":{"pred":"HAS_CARD_TYPE","value":{"name":"Artifact"}}}},
+        {"kind":"STATIC","abilityId":"wake","effects":[
+            {"type":"CHAR","layer":"4","affected":{"ref":"ENCHANTED"},
+                "modification":{"op":"ADD_TYPES","cardTypes":["Creature"]}},
+            {"type":"CHAR","layer":"7b","affected":{"sameAsLayer":"4"},
+                "modification":{"op":"SET_BASE_PT","power":size,"toughness":size}}]}
+    ]))
+    .unwrap();
+    let doc = replayed(&d.seal().unwrap());
+    assert_eq!(
+        doc["assertions"][0]["contents"],
+        json!(["subject", "target"])
+    );
+}
+
+/// REQ-ING-010a; CR 601.2c. The replay finds the same legal target as the registration trial if the
+/// target needs a past: an activated luminary, an attacker or a creature that another one blocked.
+#[test]
+fn req_ing_010_targets_with_a_past() {
+    let one = |slot: u32, selector: Value| json!({"slot":slot,"min":1,"max":1,"selector":selector});
+    let field = |test: Value| {
+        let mut test = test;
+        test["zones"] = json!(["BATTLEFIELD"]);
+        test
+    };
+    let creature = json!({"pred":"IS_CREATURE"});
+    let used = json!({"op":"OR","conditions":[{"op":"AND","conditions":[
+        {"pred":"HAS_CARD_TYPE","value":{"name":"Luminary"}},
+        {"pred":"HAS_DESIGNATION","kind":"loyaltyActivatedThisTurn"}]},
+        {"op":"AND","conditions":[creature,{"pred":"TAPPED"}]}]});
+    let raider = json!({"op":"AND","conditions":[creature,
+        {"pred":"ATTACKED_THIS_TURN","defender":{"ref":"CONTROLLER"}}]});
+    let mut stopped = one(1, field(creature.clone()));
+    stopped["previous"] = json!({"blockedByIt":true});
+    let wall = json!({"pred":"HAS_SUBTYPE","value":{"name":"Wall"}});
+    for targets in [
+        json!([one(0, field(used))]),
+        json!([one(0, field(raider))]),
+        json!([one(0, field(wall)), stopped]),
+    ] {
+        let last = targets.as_array().unwrap().len() - 1;
+        let doc = replayed(&sorcery(
+            json!([{"kind":"SPELL","abilityId":"run","targets":targets,
+            "effect":[{"op":"DESTROY","objects":{"ref":"TARGET","slot":last}}]}]),
+        ));
+        assert_eq!(doc["battlefield"].as_array().unwrap().len(), last + 1);
+        assert_eq!(doc["assertions"][0]["contents"], json!(["subject"]));
+    }
+}
+
+/// REQ-ING-010a; CR 122.1b, 705.1. The keywords of an entering permanent come from each of its entry
+/// counters and from the form that the chooser or the seeded coin settles.
+#[test]
+fn req_ing_010_keywords_settled_on_entry() {
+    let entry = |ops: Value| {
+        let mut d = vanilla();
+        d.faces[0].abilities = serde_json::from_value(json!([{"kind":"REPLACEMENT",
+            "abilityId":"enter","match":{"event":"ENTERS","affected":{"ref":"SELF"}},
+            "replaceWith":ops}]))
+        .unwrap();
+        replayed(&d.seal().unwrap())["assertions"][3]["expect"]["abilities"].clone()
+    };
+    let counter =
+        |kind: &str| json!({"op":"MODIFY_EVENT","set":{"counterCount":1,"counterKind":kind}});
+    assert_eq!(
+        entry(json!([
+            counter("+1/+1"),
+            counter("flying"),
+            counter("reach"),
+            counter("shield")
+        ])),
+        json!(["FLYING", "REACH", "REPLACEMENT"])
+    );
+    let form = |id: &str, keyword: &str| {
+        json!({"id":id,"except":{"power":3,"toughness":3},
+            "grants":[{"kind":"KEYWORD","abilityId":"extra","keyword":keyword}]})
+    };
+    let forms = json!([form("a", "VIGILANCE"), form("b", "MENACE")]);
+    assert_eq!(
+        entry(json!([{"op":"ENTER_AS","forms":forms}])),
+        json!(["REPLACEMENT", "VIGILANCE"])
+    );
+    let tossed = entry(json!([{"op":"ENTER_AS","forms":forms,"flipCoin":true}]));
+    assert_eq!(tossed.as_array().unwrap().len(), 2, "{tossed}");
 }

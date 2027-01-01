@@ -292,6 +292,8 @@ impl World {
             drawn,
             last_players,
             departed,
+            color_words,
+            delayed_spells,
             sneak,
             own_symbols,
             cost_actions,
@@ -352,6 +354,7 @@ impl World {
             cast,
             sacrificed,
             died,
+            fights,
             entered,
             entered_last,
             assailants,
@@ -438,7 +441,15 @@ impl World {
         put(
             "objects",
             &(
-                (sneak, read_ahead, entry_x, grave_count, prowl, freerunning),
+                (
+                    (color_words, delayed_spells),
+                    sneak,
+                    read_ahead,
+                    entry_x,
+                    grave_count,
+                    prowl,
+                    freerunning,
+                ),
                 (discarded, upkeep_control, suspend_haste, phased_under),
                 (face_down_effects, sourceless, flips, flip_snapshot, entry),
                 (equip_luminaries, back_faces, play_back, combat, exiled),
@@ -504,6 +515,9 @@ impl World {
         );
         if !chronicle.is_empty() {
             put("chronicle", chronicle);
+        }
+        if !fights.is_empty() {
+            put("fights", fights);
         }
         if !block_pairs.is_empty() {
             put("block_pairs", block_pairs);

@@ -321,6 +321,8 @@ fn leader_board() -> Board {
     let mut format = leader_format();
     format.banlist_ref = None;
     let deck = DeckSubmission {
+        leader_colors: Default::default(),
+        card_colors: Default::default(),
         main: vec![
             DeckEntry {
                 card_def_id: leader.card_def_id.clone(),

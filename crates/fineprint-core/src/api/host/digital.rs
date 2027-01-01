@@ -485,7 +485,7 @@ impl World {
             | Destination::BattlefieldAttacking => ZoneKind::Hand,
             Destination::Library | Destination::RandomTop(_) => ZoneKind::Library,
             Destination::Graveyard => ZoneKind::Graveyard,
-            Destination::Exile => ZoneKind::Exile,
+            Destination::Exile | Destination::ExileFaceDown => ZoneKind::Exile,
         };
         let prefix = if let Destination::RandomTop(n) = destination {
             let width = (n.get() as usize).min(self.library(p).len().saturating_add(count));
@@ -504,6 +504,7 @@ impl World {
                 .insert(card, def.definition_hash.clone());
             Arc::make_mut(&mut self.defs).insert(card, def);
             let mut request = MoveRequest::new(to);
+            request.face_down = matches!(destination, Destination::ExileFaceDown);
             if let Some(older) = prefix {
                 // Insert among the old prefix and earlier insertions.
                 // Each possible final ordered sample has equal weight.
@@ -701,6 +702,7 @@ impl World {
                     | "FEAR"
                     | "INTIMIDATE"
                     | "STORM"
+                    | crate::keywords::PRISMATIC
             )
         }) {
             return Err(invalid());
@@ -952,21 +954,42 @@ impl World {
                 player,
                 entry_counters,
                 link_id,
+                random_per_player,
                 then_edit: change,
             } => {
                 then_edit = change
                     .map(|edit| self.card_change(ctx, *edit))
                     .transpose()?;
-                let cards = selected(self, &objects)?;
                 let to = with(self, zone, entry_counters)?;
-                let defs = cards
-                    .into_iter()
-                    .map(|card| self.digital_base(card))
-                    .collect::<Result<Vec<_>, _>>()?;
-                for who in makers(self, player)? {
+                let makers = makers(self, player)?;
+                let groups = if let Some(amount) = random_per_player {
+                    let amount = quantity(self, Some(amount))?;
+                    let mut groups = Vec::new();
+                    for &who in &makers {
+                        let mut theirs = ctx.clone();
+                        theirs.controller = who;
+                        let found = interp::select_objects(self, &theirs, &objects);
+                        let mut left = found.map_err(|_| invalid())?.items;
+                        left.sort_unstable();
+                        let mut cards = Vec::new();
+                        while cards.len() < amount && !left.is_empty() {
+                            let at = self.random_below(left.len() as u64) as usize;
+                            let id = left.remove(at);
+                            cards.extend(self.zones.object(id).map(|o| o.card));
+                        }
+                        groups.push(cards);
+                    }
+                    groups
+                } else {
+                    vec![selected(self, &objects)?; makers.len()]
+                };
+                for (who, cards) in makers.into_iter().zip(groups) {
+                    let defs = cards
+                        .into_iter()
+                        .map(|card| self.digital_base(card))
+                        .collect::<Result<Vec<_>, _>>()?;
                     self.reserve_objects(defs.len())?;
-                    let new = defs.clone().into_iter();
-                    let cards = self.conjure_group(out, c, who, new, to.clone())?;
+                    let cards = self.conjure_group(out, c, who, defs.into_iter(), to.clone())?;
                     created.extend(cards.into_iter().map(|card| (who, card)));
                 }
                 if let Some(link) = link_id {

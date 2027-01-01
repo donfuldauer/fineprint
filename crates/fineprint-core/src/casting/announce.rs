@@ -342,6 +342,17 @@ pub trait CastState: Transactional {
         None
     }
 
+    /// Who chooses the modes: the caster, unless the spell lets an opponent do it (CR 700.2). That
+    /// opponent is picked now.
+    fn mode_chooser(
+        &mut self,
+        _ctx: &mut ChoiceContext<'_>,
+        req: &CastRequest,
+        _stack_object: ObjectId,
+    ) -> Result<PlayerId, Interrupt> {
+        Ok(req.caster)
+    }
+
     /// Whether the chosen targets are legal together across slots; `true` by default.
     fn proposal_combination_legal(
         &self,
@@ -584,6 +595,8 @@ fn run<S: CastState>(
     } else {
         None
     };
+    let chooser = txn.state_mut().mode_chooser(ctx, req, stack_object)?;
+    let state = txn.state();
     let mut mode_spec = state.mode_spec(req);
     if let (Some(exact), Some(costs), Some(spec)) = (by_x, &early, &mut mode_spec) {
         let x = u32::try_from(costs.x.unwrap_or(0)).unwrap_or(u32::MAX);
@@ -603,7 +616,7 @@ fn run<S: CastState>(
             req,
             stack_object,
             &spec,
-            hints.entwine.as_deref(),
+            (hints.entwine.as_deref(), chooser),
         )? {
             Some(modes) => modes,
             None => return Ok(Err((CastStep::Choices, StopReason::NoLegalMode))),
@@ -1264,7 +1277,7 @@ fn ask_modes<S: CastState>(
     req: &CastRequest,
     stack_object: ObjectId,
     spec: &ModeSpec,
-    entwine: Option<&str>,
+    (entwine, chooser): (Option<&str>, PlayerId),
 ) -> Result<Option<Vec<u32>>, Interrupt> {
     // CR 700.2a: an illegal mode can't be chosen; the request lists only the legal ones.
     let available: Vec<u32> = (0..spec.labels.len())
@@ -1329,7 +1342,7 @@ fn ask_modes<S: CastState>(
             },
         })
     };
-    let r = request(
+    let mut r = request(
         ctx,
         req,
         ChoiceType::ChooseModes,
@@ -1344,6 +1357,7 @@ fn ask_modes<S: CastState>(
             mode_costs,
         },
     );
+    r.chooser = chooser;
     match ask_checked(ctx, r)? {
         ChoiceResponse::SelectModes { modes } => {
             // CR 700.2d: a repeated mode counts once per choice, in printed order.

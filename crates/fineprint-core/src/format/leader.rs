@@ -7,10 +7,10 @@ use super::{
     multiplayer,
 };
 use fineprint_dsl::{
-    ability::{AbilityAST, KeywordInstanceAST},
-    card::CardDefinitionDSL as Card,
+    ability::{AbilityAST, KeywordInstanceAST, RuleModification, StaticEffect},
+    card::{CardDefinitionDSL as Card, CardFaceDSL},
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Singleton Leader.
 #[must_use]
@@ -137,20 +137,93 @@ fn mask(c: &Card) -> u8 {
     }
     bits
 }
-/// CR 903.4. Whether an ability of `leader` lets its deck have the card with this front face
-/// whatever its color identity.
-fn admits_any_identity(leader: &Card, face: &fineprint_dsl::card::CardFaceDSL) -> bool {
-    use fineprint_dsl::ability::StaticEffect;
+/// The rules that the static abilities on the front face of `leader` state.
+pub(super) fn stated_rules(leader: &Card) -> impl Iterator<Item = &RuleModification> {
     let abilities = leader.faces.first().into_iter().flat_map(|f| &f.abilities);
     let effects = abilities.filter_map(|a| match a {
         AbilityAST::Static(a) => Some(&a.effects),
         _ => None,
     });
-    let stated = effects.flatten().filter_map(|e| match e {
-        StaticEffect::Rule(rule) => super::stated_identity_exceptions(rule),
+    effects.flatten().filter_map(|e| match e {
+        StaticEffect::Rule(rule) => Some(rule),
         _ => None,
-    });
+    })
+}
+
+/// CR 903.4. Whether an ability of `leader` lets its deck have the card with this front face
+/// whatever its color identity.
+fn admits_any_identity(leader: &Card, face: &CardFaceDSL) -> bool {
+    let stated = stated_rules(leader).filter_map(super::stated_identity_exceptions);
     stated.flatten().any(|exception| exception.admits(face))
+}
+
+/// Whether an ability of `leader` lets the color identity of this card have the one color more
+/// that its owner chooses for the deck.
+fn admits_one_color(leader: &Card, face: &CardFaceDSL) -> bool {
+    let stated = stated_rules(leader).filter_map(super::stated_color_choice);
+    stated.flatten().any(|exception| exception.admits(face))
+}
+
+/// Whether a leader of the deck lifts the maximum size of the deck.
+pub(super) fn any_size(d: &DeckSubmission, f: &FormatConfig, cat: &dyn CardCatalog) -> bool {
+    f.leader.as_ref().is_some_and(|x| x.enabled)
+        && (d.command_zone.iter())
+            .filter_map(|id| cat.definition(id))
+            .any(|card| stated_rules(card).any(super::lifts_deck_size))
+}
+
+/// The colors chosen before the game for the leaders that ask for one, by card definition id, as
+/// masks. A color that the submission leaves out is the first one that the deck needs beside the
+/// others, in the order of the command zone, or white. None if the submission names something that
+/// is no color word, or a card that asks for no color.
+pub(crate) fn chosen_colors<'a>(
+    d: &DeckSubmission,
+    definition: &dyn Fn(&str) -> Option<&'a Card>,
+) -> Option<BTreeMap<String, u8>> {
+    let leaders: Vec<&Card> = d
+        .command_zone
+        .iter()
+        .filter_map(|id| definition(id))
+        .collect();
+    let asking = |card: &&&Card| stated_rules(card).any(super::chooses_leader_color);
+    let mut chosen = BTreeMap::new();
+    for (id, word) in &d.leader_colors {
+        let at = ["white", "blue", "black", "red", "green"]
+            .iter()
+            .position(|color| color == word)?;
+        leaders
+            .iter()
+            .filter(asking)
+            .find(|c| c.card_def_id == *id)?;
+        chosen.insert(id.clone(), 1u8 << at);
+    }
+    let open: Vec<_> = (leaders.iter().filter(asking))
+        .filter(|card| !d.leader_colors.contains_key(&card.card_def_id))
+        .collect();
+    if open.is_empty() {
+        return Some(chosen);
+    }
+    let known = leaders.iter().fold(0, |all, card| all | mask(card));
+    let known = chosen.values().fold(known, |all, color| all | color);
+    let listed = d.main.iter().chain(&d.sideboard);
+    let needed = (listed.filter_map(|e| definition(&e.card_def_id)))
+        .filter(|card| {
+            card.faces
+                .first()
+                .is_some_and(|face| !leaders.iter().any(|l| admits_any_identity(l, face)))
+        })
+        .fold(0, |all, card| all | mask(card));
+    let mut missing = needed & !known;
+    for card in open {
+        let color = if missing == 0 {
+            1
+        } else {
+            missing & missing.wrapping_neg()
+        };
+        missing &= !color;
+        chosen.insert(card.card_def_id.clone(), color);
+    }
+    Some(chosen)
 }
 pub(super) fn validate(
     d: &DeckSubmission,
@@ -171,6 +244,7 @@ pub(super) fn validate(
             Err(invalid)
         };
     }
+    let own_colors = chosen_colors(d, &|id| cat.definition(id)).ok_or(invalid)?;
     let step = if community::active(f) { 2 } else { 1 };
     if d.command_zone.len() != step && d.command_zone.len() != 2 * step {
         return Err(invalid);
@@ -186,7 +260,9 @@ pub(super) fn validate(
         }
         let leader = cat.definition(&pair[0]).ok_or(invalid)?;
         leaders.push(leader);
-        identity |= leader.color_identity.bits();
+        let own = leader.color_identity.bits()
+            | own_colors.get(&leader.card_def_id).copied().unwrap_or(0);
+        identity |= own;
         if let Some(id) = pair.get(1) {
             let sig = cat.definition(id).ok_or(invalid)?;
             if !sig
@@ -196,7 +272,7 @@ pub(super) fn validate(
             {
                 return Err(invalid);
             }
-            if mask(sig) & !leader.color_identity.bits() != 0 {
+            if mask(sig) & !own != 0 {
                 return Err(Error::ColorIdentity);
             }
         }
@@ -211,6 +287,7 @@ pub(super) fn validate(
     }
     let mut names = BTreeSet::new();
     let mut basic = None;
+    let mut one_color = 0u8;
     for e in d.main.iter().chain(&d.sideboard) {
         let c = cat.definition(&e.card_def_id).ok_or(invalid)?;
         let face = c.faces.first().ok_or(invalid)?;
@@ -230,6 +307,11 @@ pub(super) fn validate(
                 && colors.count_ones() == 1
                 && *basic.get_or_insert(colors) == colors)
         {
+            // The color of the choice is the one that the cards need, the same for all.
+            one_color |= colors & !identity;
+            if one_color.count_ones() == 1 && leaders.iter().any(|l| admits_one_color(l, face)) {
+                continue;
+            }
             return Err(Error::ColorIdentity);
         }
     }
@@ -329,6 +411,8 @@ mod tests {
                 .to_vec(),
         );
         let mut deck = DeckSubmission {
+            leader_colors: Default::default(),
+            card_colors: Default::default(),
             main: data
                 .0
                 .iter()

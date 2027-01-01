@@ -506,7 +506,8 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
         }
         PredicateAST::TextTokenMatch { .. }
         | PredicateAST::HasManaSymbol { .. }
-        | PredicateAST::HasName { .. } => Some(Layer::L3),
+        | PredicateAST::HasName { .. }
+        | PredicateAST::HasNameIn { .. } => Some(Layer::L3),
         PredicateAST::ManaValue { value, .. } => fixed(value).then_some(Layer::L3),
         PredicateAST::HasAdventure
         | PredicateAST::IsDoubleFaced
@@ -819,7 +820,7 @@ enum Item<'a> {
     /// Three cards of the graveyard or a Food (CR 701.61a).
     Forage,
     /// Mana, or a tap for each generic one (CR 701.67a).
-    Waterbend(ManaComponent),
+    Waterbend(ManaComponent, bool),
     /// A random discard (CR 701.9b): which cards leave is not looked at.
     Random {
         action: CostAction,
@@ -1045,7 +1046,10 @@ fn try_evaluate<'a, S: CostHost>(
             pick(CostAction::Exile { zone }, None, goal)
         }
         CostAST::Forage => Item::Forage,
-        CostAST::Waterbend { mana } => Item::Waterbend(waterbend_component(mana)?),
+        CostAST::Waterbend {
+            mana,
+            creatures_only,
+        } => Item::Waterbend(waterbend_component(mana)?, *creatures_only),
         CostAST::PayLife { amount } => Item::Resource(CostResource::Life, number(amount)?),
         CostAST::PayEnergy { amount } => Item::Resource(CostResource::Energy, number(amount)?),
         // CR 601.2b. Only the announced branch of a PAY_ONE_OF is paid.
@@ -1485,7 +1489,7 @@ impl Model {
                 }
                 Item::Exert if !can_pay_alone(board, by, leaf) => return None,
                 Item::Exert => StepKind::Exert,
-                Item::Waterbend(_) if loose => {
+                Item::Waterbend(..) if loose => {
                     not_entered |= enter.is_some();
                     continue;
                 }
@@ -1548,12 +1552,12 @@ impl Model {
                         &|b: &S| b.foods(player),
                     ),
                 },
-                Item::Waterbend(mana) => StepKind::Waterbend {
+                Item::Waterbend(mana, creatures) => StepKind::Waterbend {
                     set: Listed::add(
                         &mut lists,
                         (board, other.as_ref()),
                         Ask::whole(&taps),
-                        &|b: &S| b.waterbend_tappers(player),
+                        &|b: &S| b.waterbend_tappers(player, *creatures),
                     ),
                     mana: *mana,
                 },
@@ -2424,8 +2428,8 @@ fn board_order<S: CostHost + PayState>(
             own,
             enough,
         ),
-        Item::Waterbend(_) => {
-            let tappers = sorted(board.waterbend_tappers(player));
+        Item::Waterbend(_, creatures) => {
+            let tappers = sorted(board.waterbend_tappers(player, *creatures));
             own.placed(board, player, &CostAction::Tap, tappers)
         }
         _ => vec![],
@@ -2468,7 +2472,7 @@ fn board_options<S: CostHost + PayState>(
             options.then(cards, std::iter::once(Goal::Count(3)), forced);
             options
         }
-        Item::Waterbend(mana) => {
+        Item::Waterbend(mana, _) => {
             let order = order();
             let purpose = board.purpose(by.player, by.id);
             let pool = board.mana_pool(by.player);
@@ -2508,7 +2512,7 @@ fn pay_leaf<S: CostHost + PayState>(
             let action = foraged(picked.len());
             act_on_picked(board, player, source, &action, None, picked, own)
         }
-        Item::Waterbend(mana) => {
+        Item::Waterbend(mana, _) => {
             let mut rest = *mana;
             let taps = u64::try_from(picked.len()).unwrap_or(u64::MAX);
             rest.generic = rest.generic.saturating_sub(taps);

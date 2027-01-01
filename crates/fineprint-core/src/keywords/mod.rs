@@ -58,6 +58,7 @@ mod combat;
 mod costs;
 mod counter_variant;
 mod deferred;
+mod digital;
 mod evergreen;
 mod ext_a;
 mod ext_b;
@@ -163,6 +164,8 @@ pub use costs::{
 };
 pub(crate) use costs::{escape_counters, gift_effect};
 pub use deferred::{DEFERRED_KEYWORDS, DeferredKeyword, deferred_keyword};
+pub(crate) use digital::PRISMATIC;
+pub use digital::{DIGITAL_IDS, register_digital};
 pub use evergreen::{EVERGREEN_IDS, register_evergreen};
 pub(crate) use ext_a::HAUNTED;
 pub use ext_a::{EXT_A_IDS, register_ext_a};
@@ -176,7 +179,7 @@ pub(crate) use instance::{ALL_KEYWORDS, check_instance, normalized};
 pub(crate) use mana_cost::{check_granted, mana_cost_param, with_card_cost};
 pub use payment::{
     MethodUse, PAYMENT_IDS, PaymentMethod, PaymentMethodError, Pays, apply_assist, apply_method,
-    method_offer, methods_of, register_payment, waterbend_portion,
+    creatures_pay, method_offer, methods_of, register_payment, waterbend_portion,
 };
 pub(crate) use triggers::is_evolve;
 pub use triggers::{TRIGGER_IDS, register_triggers};
@@ -246,7 +249,7 @@ pub struct KeywordMacro {
     pub id: &'static str,
     /// The CR heading text, e.g. `"First Strike"`.
     pub name: &'static str,
-    /// The CR heading rule, e.g. `"702.7"`.
+    /// The CR heading rule, e.g. `"702.7"`, or `EXTENSION_REF` of the rules vocabulary.
     pub cr_ref: &'static str,
     /// Every sub-rule the macro implements, e.g. `["702.7a", "702.7b", "702.7c", "702.7d"]`.
     pub cr_rules: &'static [&'static str],
@@ -774,7 +777,7 @@ impl KeywordRegistry {
     }
 
     /// A registry with every family: [`KeywordRegistry::with_triggers`] then [`register_ext_a`]
-    /// to [`register_ext_e`] (REQ-DSL-014). The keyword actions are not registry macros; see
+    /// to [`register_ext_e`] and [`register_digital`] (REQ-DSL-014). The keyword actions are not registry macros; see
     /// [`expand_action`].
     #[must_use]
     pub fn with_all() -> Self {
@@ -784,7 +787,8 @@ impl KeywordRegistry {
             && register_ext_b(&mut r).is_ok()
             && register_ext_c(&mut r).is_ok()
             && register_ext_d(&mut r).is_ok()
-            && register_ext_e(&mut r).is_ok();
+            && register_ext_e(&mut r).is_ok()
+            && register_digital(&mut r).is_ok();
         if !ok {
             return KeywordRegistry::with_triggers();
         }

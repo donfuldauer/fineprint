@@ -1397,6 +1397,7 @@ fn compile_once(
         targets.sequence(vocab, body)?
     };
     if !targets.slots.is_empty() {
+        super::selection::relate_slots(&mut targets.slots);
         envelope["targets"] = Value::Array(targets.slots);
     }
     envelope["effect"] = Value::Array(effect);
