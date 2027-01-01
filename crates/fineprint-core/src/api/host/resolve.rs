@@ -261,7 +261,7 @@ impl Script {
     }
     // CR 601.2c. The targets of a keyword's ability are announced beside those of the others,
     // so its slots are numbered after theirs.
-    fn push_keyword_ability(&mut self, mut a: SpellAbilityAST) {
+    pub(super) fn push_keyword_ability(&mut self, mut a: SpellAbilityAST) {
         let used = self
             .slots
             .iter()
@@ -1869,6 +1869,7 @@ impl World {
             .or_else(|| self.awaken_instance(req, proposal.costs.alternative));
         let script = self.script_with(req, awaken.as_deref());
         let mut script = script.select(&proposal.modes);
+        self.splice_onto(&mut script, req, &proposal.costs, Some(id));
         for (slot, player) in self.play.target_choosers.remove(&id).unwrap_or_default() {
             if let Some(slot) = script.slots.get_mut(slot as usize) {
                 slot.settle_chooser(player.get());
@@ -1946,6 +1947,7 @@ impl World {
         announced.costs.x = announced.costs.x.or(zero);
         self.play.proposals.insert(id, announced);
         self.bind(id, script, &proposal.targets)?;
+        self.finish_splice(req.caster, id)?;
         if !proposal.modes.is_empty() {
             self.face_dilemma(req.caster)?;
         }
@@ -2546,7 +2548,8 @@ impl CastState for World {
         chosen: &[Vec<ChoiceTarget>],
     ) -> Option<Vec<PlayerId>> {
         let awaken = self.awaken_instance(req, costs.alternative);
-        let script = self.script_with(req, awaken.as_deref()).select(modes);
+        let mut script = self.script_with(req, awaken.as_deref()).select(modes);
+        self.splice_onto(&mut script, req, costs, None);
         let ast = script.slots.get(slot)?;
         if counts_targets(ast) {
             return Some(vec![req.caster]);
@@ -2588,6 +2591,7 @@ impl CastState for World {
         let mut script = self
             .script_with(req, awaken.as_deref())
             .select(&proposal.modes);
+        self.splice_onto(&mut script, req, &proposal.costs, None);
         // CR 601.2b, 601.2d, 702.33. The total can count the costs announced just before: the
         // history of the spell isn't there yet.
         if matches!(req.kind, CastKind::Spell { .. })
@@ -2709,6 +2713,7 @@ impl World {
         ctx.x = costs.x.and_then(|n| i64::try_from(n).ok());
         let awaken = self.awaken_instance(req, costs.alternative);
         let mut script = self.script_with(req, awaken.as_deref()).select(modes);
+        self.splice_onto(&mut script, req, costs, None);
         for slot in &mut script.slots {
             self.count_announced_costs(req, modes, costs, slot);
         }

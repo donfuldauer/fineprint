@@ -20767,3 +20767,11 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Rationale:** REQ-API-002. Labels such as `a.m2` or `ADDITIONAL.a0` say nothing to a player.
 
 **Alternatives:** texts inside the engine's questions (the engine keeps no printed text for them).
+
+## Splice — what a spell gets from a card in hand
+
+**Decision:** each card in hand with splice whose quality fits adds one optional cost to the announcement of an instant or sorcery, labelled with the card and its price. The engine reveals the chosen cards and keeps which they are while the costs are paid. Their instructions and targets follow those of the spell, in the order of the costs, and their other abilities are given to the spell. A card whose text lacks legal targets is not offered. Permanent spells are never offered splice.
+
+**Rationale:** REQ-DSL-014, REQ-CAST-001 (CR 702.47a, 702.47b). The cost question, the payment and the targets need no new kind of question, so every client can show it. Paying can move the card out of the hand, so the choice can't be read from the hand again.
+
+**Alternatives:** a question of its own for the order of the spliced cards (no order matters enough for another step); refusing the card as payment for its own cost (the rules don't).

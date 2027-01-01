@@ -163,7 +163,7 @@ impl World {
     }
 
     /// CR 601.2b. The optional additional costs of the keywords that rules give to the spell of
-    /// `req`.
+    /// `req`, and the splice costs of the cards in hand.
     pub(super) fn granted_cast_costs(&self, req: &CastRequest) -> Vec<RuleModification> {
         let CastKind::Spell {
             face_index,
@@ -172,21 +172,24 @@ impl World {
         else {
             return vec![];
         };
+        let mut spliced = self.splice_costs(req);
         let grants = cost_grants(&self.play.rules, req.caster);
         // CR 708.4. A face-down spell is described as it is on the stack, like any other.
         if grants.is_empty() || super::resolve::face_down_cast(req).is_some() {
-            return vec![];
+            return spliced;
         }
         let Some(view) = self.proposed_view(req.caster, req.object, *face_index, cast_mode) else {
-            return vec![];
+            return spliced;
         };
         let mana = view.characteristics.mana_cost.as_ref();
-        grants
+        let mut out: Vec<_> = grants
             .into_iter()
             .filter(|(entry, _)| self.matches_spell_view(entry, req.caster, view.clone()))
             .filter_map(|(entry, id)| halves(&instance(&entry.modification, id, mana)?))
             .flat_map(|(rules, _)| rules)
-            .collect()
+            .collect();
+        out.append(&mut spliced);
+        out
     }
 
     /// CR 702.175a, 400.7a. The spell `id` of `player` gets the triggered ability of each offspring
