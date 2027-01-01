@@ -91,7 +91,8 @@ dialog.lx-builder { padding: max(var(--edge), env(safe-area-inset-top)) max(var(
 .lx .db-cover { flex: none; width: 3.9rem; height: 3.9rem; overflow: hidden; border-radius: 6px; display: grid; place-items: center; color: var(--lx-gold); font-size: 1.6rem; box-shadow: 0 0 0 1px var(--lx-line); }
 .db-cover .lx-card { width: 124%; align-self: start; margin: -24% 0 0; border-radius: 0; }
 .db-front > div { flex: 1; min-width: 0; display: grid; gap: .1rem; }
-.db-status { font-weight: 700; color: var(--lx-gold); overflow-wrap: anywhere; }
+/* Two lines, whatever it says: the rows below must not move away from under the pointer. */
+.db-status { font-weight: 700; color: var(--lx-gold); overflow-wrap: anywhere; line-height: 1.35; height: 2.7em; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .db-status[data-state=error] { color: var(--lx-bad); }
 .db-status[data-state=valid] { color: var(--lx-good); }
 .db-makeup { font-size: .78rem; color: var(--lx-dim); }

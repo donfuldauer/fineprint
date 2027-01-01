@@ -196,6 +196,8 @@ func fit() -> void:
 	# A low window keeps room for the list.
 	%Curve.visible = size.y >= 480
 	%Makeup.visible = size.y >= 560
+	# Two lines, whatever it says: the rows below must not move away from under the pointer.
+	%Report.custom_minimum_size.y = %Report.get_line_height() * 2 + %Report.get_theme_constant(&"line_spacing")
 	%Mana.visible = size.y >= 620
 	%Basics.visible = size.y >= 480
 	var edge := 8 if size.x < 560 or size.y < 480 else 14
@@ -783,6 +785,7 @@ func _check() -> void:
 
 func _say(text: String, style: StringName = &"Strong") -> void:
 	%Report.text = text
+	%Report.tooltip_text = text
 	%Report.theme_type_variation = style
 
 func _validate() -> void:

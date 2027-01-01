@@ -395,6 +395,9 @@ export function createHud(root: HTMLElement, deps: UiDeps, on: HudHandlers): Hud
       setLog(false);
       setWheel(false);
       for (const d of hud.querySelectorAll("dialog")) dismiss(d);
+      // A closed sheet gives the focus back to the button that opened it. Firefox keeps it there although
+      // the table is hidden, and Space would press that button in the next game.
+      if (hud.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
     },
     update,
     decision: setDecision,

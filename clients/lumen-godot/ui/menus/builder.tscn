@@ -289,7 +289,7 @@ theme_override_constants/separation = 1
 unique_name_in_owner = true
 theme_type_variation = &"Strong"
 autowrap_mode = 3
-max_lines_visible = 3
+max_lines_visible = 2
 text_overrun_behavior = 3
 accessibility_live = 1
 

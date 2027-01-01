@@ -75,8 +75,12 @@ func _initialize() -> void:
 	_check(_wall().results.size() > 100 and _wall().get_child(0).get_child_count() < 60, "One wall with only the visible cards")
 
 	# Undo and redo.
+	await process_frame
+	var top: float = _page().get_node("%List").global_position.y
 	await _click(main)
 	await _ready_report()
+	await process_frame
+	_check(_page().get_node("%List").global_position.y == top, "The rows stay under the pointer")
 	_check(DeckCatalog.total(_page()._deck.main) == number - 1 and _report().begins_with("Not ready to play"), "Removing a copy is checked " + _report())
 	_check(_page().get_node("%More").visible, "Every finding has a line")
 	_press("Undo")

@@ -493,6 +493,7 @@ export function buildDeck(host: HTMLElement, state: MenuState, deps: UiDeps, ope
       return;
     }
     status.textContent = "Checking deck…";
+    status.title = "";
     checking = setTimeout(async () => {
       try {
         const result = await editor.check(format, copyDeck(deck));
@@ -504,6 +505,7 @@ export function buildDeck(host: HTMLElement, state: MenuState, deps: UiDeps, ope
         for (const { cardDefId } of result.errors) if (cardDefId) next.set(cardDefId, "error");
         status.dataset.state = !result.valid ? "error" : warnings ? "" : "valid";
         status.textContent = !result.valid ? "Not ready to play: " + brief(result.errors) : warnings ? "Ready to play, with " + plural(warnings, "warning") : "Ready to play";
+        status.title = status.textContent;
         const found = explain(result, rules);
         report.replaceChildren(...found);
         more.hidden = !found.length;
