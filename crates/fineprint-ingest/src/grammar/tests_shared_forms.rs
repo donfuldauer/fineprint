@@ -225,7 +225,7 @@ fn req_ing_005_a_later_line_goes_on_from_the_line_before() {
 fn req_ing_009_target_that_the_same_player_controls() {
     for (text, previous) in [
         (
-            "Target creature an opponent controls deals damage equal to its power to another target creature that player controls.",
+            "Target artifact creature an opponent controls deals damage equal to its power to another target creature that player controls.",
             json!({"different":true,"sameController":true}),
         ),
         (
