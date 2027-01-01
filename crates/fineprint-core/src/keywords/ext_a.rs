@@ -1404,8 +1404,8 @@ fn expand_morph(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
 /// k0 STATIC, `functionsIn: ["HAND"]`, with one RULE `ADDITIONAL_COST_REQUIRE` `{cost: [cost],
 /// keyword, objects: the quality in STACK AND CONTROLLED_BY CONTROLLER (a [quality] spell you
 /// cast), source: S, optional: true, reveal: true, gainsRulesText: true, oncePerSpell: true}`
-/// (CR 702.47a; once per spell, CR 702.47b). The text change and its targets (CR 702.47c to
-/// 702.47e) are seam gap 7. Independent (CR 113.2c).
+/// (CR 702.47a; once per spell, CR 702.47b). The host offers the cost with each such spell and adds
+/// the text and its targets. Independent (CR 113.2c).
 const SPLICE: KeywordMacro = KeywordMacro {
     id: "SPLICE",
     name: "Splice",
