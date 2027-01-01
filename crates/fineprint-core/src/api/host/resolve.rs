@@ -2445,6 +2445,14 @@ impl CastState for World {
     fn cost_spec(&self, req: &CastRequest, modes: &[u32]) -> CostSpec {
         self.announced_spec(req, modes)
     }
+    fn mode_chooser(
+        &mut self,
+        ctx: &mut ChoiceContext<'_>,
+        req: &CastRequest,
+        stack_object: ObjectId,
+    ) -> Result<PlayerId, Interrupt> {
+        self.pick_mode_chooser(ctx, req, stack_object)
+    }
     fn choose_cost_objects(
         &mut self,
         ctx: &mut ChoiceContext<'_>,
@@ -2452,6 +2460,7 @@ impl CastState for World {
         stack_object: ObjectId,
         costs: &CostChoice,
     ) -> Result<(), Interrupt> {
+        self.offer_free_spending(ctx, req, stack_object, costs)?;
         self.announce_sacrifices(ctx, req, stack_object, costs)
     }
     fn cost_objects_missing(&self, stack_object: ObjectId) -> bool {

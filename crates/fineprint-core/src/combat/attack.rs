@@ -1070,6 +1070,12 @@ pub(crate) fn requirement_fault(rule: &fineprint_dsl::ability::RuleModification)
         return None;
     }
     let params = &rule.params;
+    if let Some(value) = params.get(super::block::RANDOM_PILES) {
+        let known = |k: &String| k == super::block::RANDOM_PILES || k == "players";
+        let sound = !attack && *value == true && params.keys().all(known);
+        return (!sound)
+            .then(|| "randomPiles is true, in a BLOCK_REQUIREMENT with players alone".into());
+    }
     if let Some(who) = params.get(DECLARED_BY) {
         let named = *who == serde_json::json!({"ref":"CONTROLLER"})
             || !attack && *who == serde_json::json!({"ref":"ACTIVE_PLAYER"});

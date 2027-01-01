@@ -9,10 +9,14 @@
 
 use super::*;
 use crate::actions::ActionHost;
-use crate::casting::{CastKind, CastRequest};
+use crate::casting::{CastKind, CastRequest, CostChoice};
+use crate::choice::ChoicePayload;
 use crate::layers::{RuleEntry, RuleSet};
 use crate::mana::ManaType;
+use crate::memory::ChoiceValue;
+use fineprint_base::ids::EffectId;
 use fineprint_dsl::ability::{CostAST, RuleKind, RuleModification};
+use fineprint_dsl::card::CardFaceDSL;
 use fineprint_dsl::effect::SpendAs;
 use fineprint_dsl::expr::{ObjectSelectorAST, ValueExpressionAST};
 use serde_json::Value;
@@ -97,6 +101,17 @@ pub(super) fn only_colorless_tag(
     mana_type(symbol)?;
     let letter = symbol.as_str()?.chars().nth(1)?;
     Some(crate::mana::as_colorless_tag(letter))
+}
+
+/// The member of a SPEND_AS rule that is about the mana cost of one spell, which its player picks
+/// while casting it.
+pub(super) const ONE_SPELL: &str = "oneSpell";
+
+/// Whether a spell uses such a permission, in its memory.
+const FREE_COST: &str = "cast.freeCost";
+
+fn on_stack(o: &crate::zones::ObjectRecord) -> bool {
+    o.zone == ZoneId::Stack
 }
 
 /// The member of a SPEND_AS rule that is about activated abilities gained from other objects alone.
@@ -346,6 +361,17 @@ pub(super) fn cost_law_fault(rule: &RuleModification) -> Option<String> {
             && recolor_tag(&rule.params).is_none()
         {
             return why("MANA_RULE SPEND_AS: `mana` is one symbol, spent as ANY_COLOR or a symbol");
+        }
+        if let Some(value) = param(ONE_SPELL)
+            && (action != Some("SPEND_AS")
+                || *value != true
+                || param("as").is_none_or(|v| v != "ANY_TYPE")
+                || rule
+                    .params
+                    .keys()
+                    .any(|k| !["action", "as", "players", ONE_SPELL].contains(&k.as_str())))
+        {
+            return why("oneSpell is true, in a MANA_RULE SPEND_AS ANY_TYPE with players alone");
         }
         if let Some(value) = param(BORROWED)
             && (action != Some("SPEND_AS") || *value != true)
@@ -660,6 +686,86 @@ impl World {
                 && zone.is_some_and(|z| params.get("zone").is_some_and(|v| v == z))
                 && self.permission_covers(e, req.caster, req.object, *face_index, Some(cast_mode))
         })
+    }
+
+    /// The effects that let `player` pay the mana cost of one spell with mana of any type.
+    fn one_spell_permissions(&self, player: PlayerId) -> impl Iterator<Item = EffectId> + '_ {
+        let rules = self.play.rules.applying(RuleKind::ManaRule, player);
+        rules
+            .filter(|e| e.modification.params.contains_key(ONE_SPELL))
+            .filter_map(|e| e.modification.params.get("resolvedPriceId")?.as_u64())
+            .map(EffectId::new)
+            .filter(|id| self.play.hooks.flow.post.rule_effect(*id).is_some())
+    }
+
+    /// CR 609.4b, 118.9. The tags that let mana of any type pay the symbols of the mana cost of the
+    /// spell `id`, if such a permission is used for it or, before that is decided, can be. An
+    /// alternative or additional cost is paid as usual.
+    pub(super) fn free_symbols(
+        &self,
+        player: PlayerId,
+        id: ObjectId,
+        face: Option<&CardFaceDSL>,
+    ) -> Vec<String> {
+        let decided = (self.memories.get(id)).and_then(|m| m.choice(FREE_COST));
+        let used = match decided {
+            Some(ChoiceValue::Number(n)) if self.zones.object(id).is_some_and(on_stack) => *n > 0,
+            _ => self.one_spell_permissions(player).next().is_some(),
+        };
+        let alternative = (self.play.proposals.get(&id))
+            .is_some_and(|proposal| proposal.costs.alternative.is_some());
+        let Some(mana) = face
+            .and_then(|f| f.mana_cost.as_ref())
+            .filter(|_| used && !alternative)
+        else {
+            return vec![];
+        };
+        let symbols: Vec<String> = mana.symbols().iter().map(ToString::to_string).collect();
+        "WUBRGC"
+            .chars()
+            .filter_map(|c| {
+                let n = symbols.iter().filter(|s| s.contains(c)).count();
+                (n > 0).then(|| format!("{}{c}{n}", crate::mana::FREE_SYMBOLS))
+            })
+            .collect()
+    }
+
+    /// CR 601.2b, 609.4b. Asks whether the spell `id` that is being cast uses up a permission of
+    /// [`World::free_symbols`].
+    pub(super) fn offer_free_spending(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        req: &CastRequest,
+        id: ObjectId,
+        costs: &CostChoice,
+    ) -> Result<(), Interrupt> {
+        let CastKind::Spell { cast_mode, .. } = &req.kind else {
+            return Ok(());
+        };
+        let Some(permission) = self.one_spell_permissions(req.caster).next() else {
+            return Ok(());
+        };
+        let plain = costs.alternative.is_none()
+            && cast_mode != "ALTERNATIVE"
+            && self.zones.object(id).is_some_and(|o| !o.face_down);
+        let face = self.face(id).cloned().filter(|_| plain);
+        let some = !self.free_symbols(req.caster, id, face.as_ref()).is_empty();
+        let used = some
+            && super::replacement::ask(
+                choices,
+                req.caster,
+                id,
+                ChoicePayload::ChooseOptionalTrigger {
+                    description: "Spend mana as though it were mana of any type?".into(),
+                },
+                ChoiceResponse::Yes,
+            )? == ChoiceResponse::Yes;
+        if used {
+            self.expire_flow_with(None, vec![permission])?;
+        }
+        let memory = self.memories.get_mut_or_default(id);
+        memory.set_choice(FREE_COST, ChoiceValue::Number(i64::from(used)));
+        Ok(())
     }
 
     /// CR 609.4b. How mana can be spent on a spell that a static permission allows.

@@ -24,7 +24,12 @@ const CHOOSE_AT_CAST: &str = "CHOOSE_AT_CAST";
 /// A choice of a `CHOOSE_AT_CAST` rule.
 enum CastChoice<'a> {
     CreatureType,
-    OpponentOption { key: &'a str, options: i64 },
+    /// An opponent chooses the modes of the spell, as it is announced.
+    OpponentModes,
+    OpponentOption {
+        key: &'a str,
+        options: i64,
+    },
 }
 
 fn is_choice(rule: &RuleModification) -> bool {
@@ -41,6 +46,9 @@ fn cast_choice(rule: &RuleModification) -> Option<CastChoice<'_>> {
     let kind = params.get("choose")?;
     if kind == "CREATURE_TYPE" {
         return (params.len() == 2).then_some(CastChoice::CreatureType);
+    }
+    if kind == "OPPONENT_MODES" {
+        return (params.len() == 2).then_some(CastChoice::OpponentModes);
     }
     let key = params.get("key")?.as_str()?;
     let options = params.get("options")?.as_i64()?;
@@ -148,7 +156,7 @@ pub(super) fn cast_fact_fault(a: &StaticAbilityAST) -> Option<String> {
     {
         return Some(
             "ZONE_RULE CHOOSE_AT_CAST: it needs functionsIn STACK, no condition, and choose \
-             CREATURE_TYPE, or OPPONENT_OPTION with a key cast.fact.<name> and 2 to 10 options"
+             CREATURE_TYPE, OPPONENT_MODES, or OPPONENT_OPTION with a key cast.fact.<name> and 2 to 10 options"
                 .into(),
         );
     }
@@ -278,10 +286,40 @@ impl World {
                     memory.set_choice("chosenPlayer", ChoiceValue::Player(chooser));
                     memory.set_choice(key, ChoiceValue::Number(n));
                 }
-                None => {}
+                Some(CastChoice::OpponentModes) | None => {}
             }
         }
         Ok(())
+    }
+
+    /// CR 601.2b, 700.2e. Who chooses the modes of the spell `id`. An opponent that does is picked
+    /// by the caster and kept as `chosenPlayer`.
+    pub(super) fn pick_mode_chooser(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        req: &crate::casting::CastRequest,
+        id: ObjectId,
+    ) -> Result<PlayerId, Interrupt> {
+        let own = |a: &fineprint_dsl::ability::AbilityAST| {
+            matches!(a, fineprint_dsl::ability::AbilityAST::Static(a)
+                if a.effects.iter().any(|e| matches!(e, StaticEffect::Rule(rule)
+                    if matches!(cast_choice(rule), Some(CastChoice::OpponentModes)))))
+        };
+        if !matches!(req.kind, crate::casting::CastKind::Spell { .. })
+            || self.zones.object(id).is_none_or(|o| o.face_down)
+            || !(self.face(id)).is_some_and(|face| face.abilities.iter().any(own))
+        {
+            return Ok(req.caster);
+        }
+        let Some(chooser) = self.pick_opponent(choices, req.caster, id)? else {
+            return Ok(req.caster);
+        };
+        // The targets are looked up as those of the card that is being cast (CR 601.2c).
+        for id in [id, req.object] {
+            let memory = self.memories.get_mut_or_default(id);
+            memory.set_choice("chosenPlayer", ChoiceValue::Player(chooser));
+        }
+        Ok(chooser)
     }
 
     /// Fixes the facts that the spell `id` remembers, once its costs are paid.
