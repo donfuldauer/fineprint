@@ -309,6 +309,16 @@ impl World {
         ids: &[ObjectId],
     ) -> std::collections::BTreeMap<ObjectId, Evaluated> {
         let board = Board::of(self);
+        if self.is_remembering() && !self.game.effects().is_empty() {
+            let standing = |id: &ObjectId| {
+                let permanent = self.permanents.get(*id);
+                permanent.is_some_and(|p| !p.status().phased_out)
+            };
+            let ids = ids.iter().copied().filter(standing);
+            return ids
+                .filter_map(|id| Some((id, board.live_value(id)?)))
+                .collect();
+        }
         let mut values = crate::layers::evaluate_live(&board.static_inputs(), ids, None);
         ids.iter()
             .filter_map(|&id| {
@@ -614,6 +624,10 @@ impl World {
         })
     }
     pub(super) fn live_rules(&self) -> Result<RuleSet, Interrupt> {
+        self.remembering(|| self.remembered_rules(|| self.read_live_rules()))
+    }
+
+    fn read_live_rules(&self) -> Result<RuleSet, Interrupt> {
         let mut effects = self.live_player_effects()?;
         for (origin, rule) in self.play.hooks.flow.post.rule_effects() {
             // CR 601.2f. The live rule set is renumbered on every rebuild.

@@ -20767,3 +20767,46 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Rationale:** REQ-API-002. Labels such as `a.m2` or `ADDITIONAL.a0` say nothing to a player.
 
 **Alternatives:** texts inside the engine's questions (the engine keeps no printed text for them).
+
+## Runs go on from the latest priority question
+
+**Decision:** The answers of a match are still recorded from the start of the turn (`#28 FP-027 —
+Suspension design`), but an answer no longer plays the whole turn so far again. When the match stops
+at a grant of priority, `ChoiceSession::go_on_from` keeps the recorded world of that moment, and the
+next answers run on from it. It uses what forks and sandbox edits already use to begin at such a
+question (`play.suspended`, `fork::boundary`). The base, the answer list, forks, saves and replays
+stay as they were. Matches with subgames, a player who left during the turn, sampled forks, sandbox
+edits inside the turn, and errors use the full run from the base.
+**Decision:** `explainLegality` tries the answer on a copy of the suspended session. Before, it
+submitted all answers of the turn again, one at a time.
+**Rationale:** In a turn with `k` answers each answer cost `O(k)` and each `explainLegality`
+`O(k^2)`. Clients call the latter for every click while a person picks attackers, so late in a
+long turn the game stood still for a long time. A test plays matches both ways and compares the
+whole state, the question and the events after each answer.
+**Alternatives:** Starting a new session at each grant of priority (cancelling, saves and the
+action log depend on the base at the start of the turn). Going on from every question (the
+middle of an action has no world to begin from).
+
+## Words in the text of a match's cards are looked up once
+
+**Decision:** Some rules ask whether any card of the match has a certain word in its abilities.
+`CardTexts` keeps the JSON text of those abilities and the answers until the definitions change. It
+is shared by the clones of a world and is never compared, encoded or hashed.
+**Rationale:** Writing that text again for each event took almost half of the time of an answer.
+**Alternatives:** Checking when a card enters the match (each rule with its own flag, and all
+places that change definitions would have to keep them up to date).
+
+## Offers — ways to pay that can't work aren't carried out
+
+**Decision:** To offer an ability whose cost has more than mana, the engine carries out up to 32
+ways to make the mana and then looks at the rest of the cost. Two kinds of cost are now answered
+before that. An ability that taps its own source gets no mana from tapping that source, unless one
+of the player's mana abilities can untap something. A cost that returns an attacking creature of
+the player can't be paid while they have none (for ninjutsu: no unblocked one), since no mana
+ability makes one.
+**Decision:** `previewAutoTap` keeps the state after each beginning of a list of activations, and
+`choiceAdvice` checks only as many solutions as it needs.
+**Rationale:** Each way took several milliseconds, and with many lands these costs were tried again
+at every grant of priority, for seconds in all. If more than 32 ways failed, the ability was even
+offered, although it couldn't be paid for.
+**Alternatives:** Looking at fewer ways (misses payments that work).

@@ -10,6 +10,7 @@ use super::{
 use crate::casting::{CostBasis, ManaComponent, ManaPart};
 use crate::choice::ChoicePayload;
 use crate::knowledge::HandView;
+use crate::mana::AutoTapSolution;
 use crate::view::{
     HandEntryView, ObjectEntryView, RedactedZonesView, ViewSource, card_wire, hand_slot_wire,
     object_wire, omniscient_state, player_wire, project_view,
@@ -295,8 +296,7 @@ impl RulesEngine {
             return Ok(validated(vec![]));
         }
         let world = &self.session(session)?.live;
-        let plans = self.preview_auto_tap(session, q.chooser, cost)?;
-        Ok(plans.into_iter().find_map(|plan| {
+        let usable = |plan: AutoTapSolution| {
             if plan.activations.is_empty()
                 || !plan
                     .activations
@@ -311,7 +311,10 @@ impl RulesEngine {
                     .map(|a| (a.source, a.ability_id))
                     .collect(),
             )
-        }))
+        };
+        self.auto_taps(session, q.chooser, cost, |plans| {
+            plans.fuse().find_map(usable)
+        })
     }
 }
 

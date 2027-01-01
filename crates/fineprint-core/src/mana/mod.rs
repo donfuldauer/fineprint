@@ -111,7 +111,7 @@ pub use autotap::{
     AutoTapActivation, AutoTapSolution, MAX_SOLUTIONS, MAX_SOURCES, ManaOutput, ManaSource,
     SEARCH_BUDGET, preview_auto_tap, preview_auto_tap_on,
 };
-pub(crate) use autotap::{output_max, preview_auto_tap_with};
+pub(crate) use autotap::{auto_taps_on, output_max, preview_auto_tap_with};
 pub use plan::{PaymentPlan, plan_payment, spend};
 pub(crate) use plan::{as_colorless_tag, distinct_colors_tag};
 pub use pool::ManaPool;

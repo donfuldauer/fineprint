@@ -171,6 +171,8 @@ impl World {
             catalog: _,
             vocabulary: _,
             defs: _,
+            texts: _,
+            live: _,
             format: _,
             start: _,
             starting_player: _,

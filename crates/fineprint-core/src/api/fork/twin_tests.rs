@@ -606,6 +606,8 @@ fn describe(world: &World, out: &mut String) {
         replacements,
         sba_env,
         defs,
+        texts: _,
+        live: _,
         format,
         start,
         starting_player,
@@ -1004,4 +1006,67 @@ fn req_api_004_twin_matches_have_equal_forks_with_leaders() {
         0..3,
         40,
     );
+}
+
+/// REQ-CORE-001, CR 117.1. An answer after a grant of priority runs on from that grant, and the
+/// match is the same as one that plays the whole turn again for every answer: its whole state, its
+/// question and its events.
+#[test]
+fn req_core_001_runs_go_on_from_the_latest_grant_of_priority() {
+    for (extra, edits) in [
+        (Extra::Nothing, false),
+        (Extra::Nothing, true),
+        (Extra::Child, false),
+        (Extra::Leader, false),
+    ] {
+        let mut went_on = 0;
+        for seed in 0..2 {
+            let setup = Setup {
+                open: true,
+                arranged: edits,
+                seed,
+                edits,
+                extra,
+            };
+            let mut twins = [0, 1].map(|_| Twin::new(setup, false));
+            let mut prng = Pcg64Dxsm::from_u64_seed(seed ^ 0x676f_206f);
+            let mut history = Vec::new();
+            for step in 0..60 {
+                if twins[0].over() {
+                    break;
+                }
+                let [a, b] = [0, 1].map(|i| {
+                    let t: &Twin = &twins[i];
+                    let mut text = String::new();
+                    describe(t.live(), &mut text);
+                    let _ = writeln!(text, "{PART}question\n{:#?}", t.question());
+                    let _ = writeln!(text, "{PART}events\n{:#?}", t.session().delta);
+                    text
+                });
+                let at = || format!("{setup:?} step {step}: {}", history.join("; "));
+                assert!(a == b, "{}\n{}", at(), differences(&a, &b));
+                if edits && step % 7 == 6 {
+                    for t in &mut twins {
+                        t.edit(SandboxCommand::MutatePlayer {
+                            player: P1,
+                            mutations: vec![PlayerMutation::SetLife(40)],
+                        });
+                    }
+                    history.push("edit".into());
+                    continue;
+                }
+                let chunk = |t: &mut Twin| t.e.session_mut(t.id).unwrap().chunk.take().unwrap();
+                let mut old = chunk(&mut twins[1]);
+                old.go_on_from_base();
+                twins[1].e.session_mut(twins[1].id).unwrap().chunk = Some(old);
+                went_on += usize::from(twins[0].session().chunk.as_ref().unwrap().goes_on());
+                let [answer, _] = answers(&twins, &mut prng).unwrap();
+                history.push(format!("{answer:?}"));
+                let [x, y] = twins.each_mut().map(|t| t.answer(answer.clone()));
+                assert_eq!(x, y);
+            }
+        }
+        // A child game and its parent keep to the whole run.
+        assert_eq!(went_on > 30, extra != Extra::Child, "{went_on}");
+    }
 }

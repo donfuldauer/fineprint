@@ -55,7 +55,7 @@ fn total(values: &BTreeMap<ObjectId, i64>, objects: &[ObjectId]) -> Option<i64> 
 }
 
 impl World {
-    fn is_ninjutsu(&self, req: &CastRequest) -> bool {
+    pub(super) fn is_ninjutsu(&self, req: &CastRequest) -> bool {
         let CastKind::Ability { ability_id } = &req.kind else {
             return false;
         };
@@ -961,6 +961,76 @@ mod tests {
             let entrant = w.zones.object_of_card(card).unwrap();
             assert!(w.object(entrant).unwrap().tapped);
             assert_eq!(w.sneak_target(entrant), Some(target));
+        }
+    }
+
+    /// `n` untapped lands of P1, each with two abilities that tap it for one mana, and then `more`.
+    fn lands(w: &mut World, n: usize, more: &[Value]) -> Vec<ObjectId> {
+        let tap = |id: &str, mana: &str| {
+            json!({"kind":"ACTIVATED","abilityId":id,"isManaAbility":true,
+                "cost":[{"cost":"TAP_SOURCE"}],
+                "effect":[{"op":"NATIVE_EFFECT","id":"native.mana.add","version":1,
+                    "params":{"mana":mana,"player":{"ref":"CONTROLLER"}}}]})
+        };
+        let mut all = vec![tap("test.u", "{U}"), tap("test.b", "{B}")];
+        all.extend_from_slice(more);
+        let hand = GameStartHost::hand(w, P1);
+        let mut out = vec![];
+        for &id in hand.iter().rev().take(n) {
+            let f = face(w, id);
+            f.card_types = vec!["Land".into()];
+            f.subtypes.clear();
+            f.abilities = serde_json::from_value(json!(all)).unwrap();
+            let cause = ZoneChangeCause::Other;
+            out.push(
+                w.move_card(id, ZoneKind::Battlefield, Some(P1), cause)
+                    .unwrap(),
+            );
+        }
+        out
+    }
+
+    /// REQ-DSL-014, REQ-API-002. CR 702.49a. With more ways to make the mana than an offer looks at,
+    /// too, the ability is offered only while there is an unblocked attacker.
+    #[test]
+    fn req_dsl_014_ninjutsu_with_many_lands_needs_an_attacker() {
+        let (mut w, attacker) = world(0, 9);
+        begin(&mut w, Phase::Combat);
+        lands(&mut w, 8, &[]);
+        let source = GameStartHost::hand(&w, P1)[0];
+        creature(&mut w, attacker, 1);
+        creature(&mut w, source, 3);
+        let params = json!({"cost":{"cost":"PAY_MANA","mana":"{1}{U}{B}"}});
+        let action = grant(&mut w, source, "NINJUTSU", params);
+        assert!(!w.priority_actions(P1).contains(&action));
+        let target = AttackTarget::Player(P2);
+        w.permanents
+            .set_attack(attacker, AttackState::Attacking(Some(target)))
+            .unwrap();
+        assert!(!w.priority_actions(P1).contains(&action));
+        w.begin_step(Step::DeclareBlockers).unwrap();
+        w.permanents.set_blocked(attacker, true).unwrap();
+        assert!(!w.priority_actions(P1).contains(&action));
+        w.permanents.set_blocked(attacker, false).unwrap();
+        assert!(w.priority_actions(P1).contains(&action));
+    }
+
+    /// REQ-CAST-001, REQ-API-002. CR 107.5. A land that taps itself for its ability makes none of the
+    /// mana for it, so four of these need the fifth.
+    #[test]
+    fn req_cast_001_a_source_that_taps_itself_makes_no_mana_for_it() {
+        let ability = json!({"kind":"ACTIVATED","abilityId":"test.life",
+            "cost":[{"cost":"PAY_MANA","mana":"{4}"},{"cost":"TAP_SOURCE"}],
+            "effect":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":1}}]});
+        for (n, enough) in [(4, false), (5, true), (8, true)] {
+            let (mut w, _) = world(0, 8);
+            begin(&mut w, Phase::PrecombatMain);
+            let ids = lands(&mut w, n, std::slice::from_ref(&ability));
+            let action = ChoiceResponse::Activate {
+                object: ids[0],
+                ability_id: "test.life".into(),
+            };
+            assert_eq!(w.priority_actions(P1).contains(&action), enough, "{n}");
         }
     }
 

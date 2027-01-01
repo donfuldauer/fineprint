@@ -66,6 +66,8 @@ pub(super) fn world_with_seats(cards: u32, hand: u32, seats: usize) -> (World, O
         replacements: ReplacementRegistry::new(),
         sba_env: StoredSbaEnvironment::default(),
         defs: Arc::new(map),
+        texts: Default::default(),
+        live: Default::default(),
         format: Arc::new(format(TimeoutPolicy::AutoPass)),
         start: StartOptions::default(),
         starting_player: None,

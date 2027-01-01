@@ -31,6 +31,8 @@ mod ability_copies;
 mod action_native;
 mod activated_keywords;
 mod announced;
+pub(super) mod card_texts;
+pub(super) mod live_memo;
 pub(crate) use activated_keywords::names_activated_keyword;
 pub(crate) use inline_tokens::check_inline_tokens;
 pub(crate) use keyword_grants::{conditional_ability, unplayable_keyword};
@@ -219,6 +221,10 @@ pub(super) struct World {
     pub(super) sba_env: StoredSbaEnvironment,
     /// The card definition of every card of the match.
     pub(super) defs: Arc<BTreeMap<CardId, CardDefinitionDSL>>,
+    /// Which words the abilities of `defs` have.
+    pub(super) texts: card_texts::CardTexts,
+    /// What was evaluated of this world while it is only read.
+    pub(super) live: live_memo::LiveMemo,
     /// The format.
     pub(super) format: Arc<FormatConfig>,
     /// The game-start options.
@@ -734,7 +740,7 @@ impl ObjectWorld for Board<'_> {
 }
 
 impl Board<'_> {
-    fn live_value(&self, id: ObjectId) -> Option<crate::layers::Evaluated> {
+    fn evaluated(&self, id: ObjectId) -> Option<crate::layers::Evaluated> {
         let effects = self.game.effects();
         if effects.is_empty() {
             return crate::layers::evaluate(effects, &GameEnvironment::new(self.game, self), id)
@@ -1437,7 +1443,7 @@ impl HeartbeatHost for World {
     }
 
     fn priority_actions(&self, player: PlayerId) -> Vec<ChoiceResponse> {
-        crate::actions::priority_actions(self, player)
+        self.remembering(|| crate::actions::priority_actions(self, player))
     }
 
     fn take_action(
@@ -2419,6 +2425,24 @@ fn take_turn(
 /// The world a run suspended in: the live state while a choice is pending (a `ChoiceSession`
 /// shows its base state then).
 pub(super) type Tap = Arc<Mutex<Option<World>>>;
+
+impl World {
+    /// Whether this recorded world of a run from `base` is all that the rest of the run depends on:
+    /// no subgame, sampled fork or sandbox edit, and nobody left the game during the run.
+    pub(super) fn tells_all_since(&self, base: &World) -> bool {
+        let simple = |p: &Play| {
+            p.viewers.is_none()
+                && p.given.is_empty()
+                && p.interventions.is_empty()
+                && p.checkpoints.is_empty()
+                && p.nested_departures.is_empty()
+        };
+        !crate::format::subgames::enabled(&self.format)
+            && simple(&self.play)
+            && simple(&base.play)
+            && self.play.departed == base.play.departed
+    }
+}
 
 /// The procedure type of a session's `ChoiceSession`.
 pub(super) type Procedure =

@@ -254,6 +254,8 @@ impl SpellTrial {
             defs: self.defs,
             play: Default::default(),
             sba_env: StoredSbaEnvironment::default(),
+            texts: Default::default(),
+            live: Default::default(),
             format: Arc::new(format),
             start: StartOptions { starting_player },
             starting_player,

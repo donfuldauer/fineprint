@@ -189,7 +189,8 @@ impl TriggerScan {
         });
         let printed = if live.is_none() {
             world.active_faces_with(id, |player| {
-                self.graveyard_suppressed(player, || world.live_rules())
+                world.may_lose_graveyard_abilities()
+                    && self.graveyard_suppressed(player, || world.live_rules())
             })
         } else {
             Vec::new()
@@ -568,6 +569,10 @@ impl Views<'_> {
         }
     }
     fn all_registrations(&self, v: StateView) -> Vec<TriggerRegistration> {
+        self.at(v).remembering(|| self.read_registrations(v))
+    }
+
+    fn read_registrations(&self, v: StateView) -> Vec<TriggerRegistration> {
         let w = self.at(v);
         let mut regs = w.play.injected.clone();
         regs.extend(w.play.hooks.flow.delayed.registrations());

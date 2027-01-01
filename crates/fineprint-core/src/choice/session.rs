@@ -60,7 +60,7 @@ impl fmt::Debug for Inline<'_> {
 }
 
 /// CR 800.4f-h. A player can leave while a procedure is suspended.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Departures {
     pub(crate) order: Vec<PlayerId>,
     pub(crate) losses: Vec<(u64, PlayerId)>,
@@ -497,6 +497,25 @@ pub(crate) struct Decided {
     pub(crate) decider: PlayerId,
 }
 
+/// What a run knows at a question, besides the state, to go on from there (see
+/// [`ChoiceSession::go_on_from`]).
+#[derive(Clone, Debug, Default)]
+struct Carried {
+    departures: Departures,
+    resumed: usize,
+    consumed: Vec<ChoiceResponse>,
+    loops: Option<crate::loops::LoopDetector>,
+}
+
+/// The latest question from which a run can go on, instead of from the base.
+#[derive(Debug)]
+struct Resume<S> {
+    state: S,
+    /// The accepted answers before the question.
+    answered: usize,
+    carried: Carried,
+}
+
 /// The request well-formedness checked by [`ChoiceContext::ask`] before it publishes or replays
 /// a request (REQ-NET-003): the default validates, and a validator contract carries the
 /// request's bounds.
@@ -552,6 +571,9 @@ where
     answers: Vec<ChoiceResponse>,
     digests: Vec<Digest>,
     status: Status<S, O>,
+    /// What the run that suspended at the pending question knew there.
+    carried: Arc<Carried>,
+    resume: Option<Arc<Resume<S>>>,
 }
 
 impl<S, O, F> fmt::Debug for ChoiceSession<S, O, F>
@@ -569,19 +591,29 @@ where
     }
 }
 
-/// One run of `procedure` from a fresh clone of `base` with `answers`.
+/// One run of `procedure` from a fresh clone of `base` with `answers`, or from `resume`. Also
+/// answers what the run knew where it suspended.
 fn run<S, O, F>(
     base: &S,
     procedure: &F,
     answers: &[ChoiceResponse],
     digests: &[Digest],
-) -> Result<Status<S, O>, ChoiceError>
+    resume: Option<&Resume<S>>,
+) -> Result<(Status<S, O>, Carried), ChoiceError>
 where
     S: Transactional,
     F: Fn(&mut S, &mut ChoiceContext<'_>) -> Result<O, Interrupt>,
 {
-    let mut state = base.clone();
+    let mut state = resume.map_or(base, |r| &r.state).clone();
     let mut ctx = ChoiceContext::new(answers, digests);
+    if let Some(r) = resume {
+        let carried = r.carried.clone();
+        ctx.position = r.answered;
+        ctx.resumed = carried.resumed;
+        ctx.consumed = carried.consumed;
+        ctx.departures = carried.departures;
+        ctx.loops = carried.loops;
+    }
     let result = procedure(&mut state, &mut ctx);
     if let Some(e) = ctx.misuse {
         return Err(e);
@@ -600,7 +632,7 @@ where
                     index: ctx.position,
                 });
             }
-            Ok(Status::Done { state, output })
+            Ok((Status::Done { state, output }, Carried::default()))
         }
         Err(Interrupt::Pending(request)) => {
             if ctx.suspended != Some(request.digest()) {
@@ -608,7 +640,13 @@ where
                     "the procedure returned a pending request that ask did not return".to_owned(),
                 ));
             }
-            Ok(Status::Pending(*request))
+            let carried = Carried {
+                departures: ctx.departures,
+                resumed: ctx.resumed,
+                consumed: ctx.consumed,
+                loops: ctx.loops,
+            };
+            Ok((Status::Pending(*request), carried))
         }
         Err(Interrupt::Error(e)) => Err(e),
     }
@@ -625,7 +663,7 @@ where
     /// Any error of the run ([`ChoiceError::Procedure`], [`ChoiceError::RequestIdMismatch`], or
     /// an error the procedure returned).
     pub fn start(base: S, procedure: F) -> Result<Self, ChoiceError> {
-        let status = run(&base, &procedure, &[], &[])?;
+        let (status, carried) = run(&base, &procedure, &[], &[], None)?;
         Ok(ChoiceSession {
             base: Arc::new(base),
             procedure: Arc::new(procedure),
@@ -633,6 +671,8 @@ where
             answers: Vec::new(),
             digests: Vec::new(),
             status,
+            carried: Arc::new(carried),
+            resume: None,
         })
     }
 
@@ -713,6 +753,45 @@ where
             answers: self.answers.clone(),
             digests: self.digests.clone(),
             status: self.status.clone(),
+            carried: Arc::clone(&self.carried),
+            resume: self.resume.clone(),
+        }
+    }
+
+    /// The same session at this point with another `procedure`, which must do the same.
+    pub(crate) fn snapshot_with(&self, procedure: F) -> Self
+    where
+        O: Clone,
+    {
+        ChoiceSession {
+            procedure: Arc::new(procedure),
+            ..self.snapshot()
+        }
+    }
+
+    /// Forgets [`Self::go_on_from`].
+    #[cfg(test)]
+    pub(crate) fn go_on_from_base(&mut self) {
+        self.resume = None;
+    }
+
+    /// Whether the next answer runs on from a question, not from the base.
+    #[cfg(test)]
+    pub(crate) fn goes_on(&self) -> bool {
+        self.resume.is_some()
+    }
+
+    /// The next answers run on from `state` at the pending question, not from the base
+    /// (docs/DECISIONS.md "Runs go on from the latest priority question"). The caller guarantees
+    /// that the procedure, started on `state`, asks that question first and then goes on as the
+    /// suspended run would have.
+    pub(crate) fn go_on_from(&mut self, state: S) {
+        if matches!(self.status, Status::Pending(_)) {
+            self.resume = Some(Arc::new(Resume {
+                state,
+                answered: self.answers.len(),
+                carried: Carried::clone(&self.carried),
+            }));
         }
     }
 
@@ -769,10 +848,16 @@ where
         let mut digests = self.digests.clone();
         answers.push(response);
         digests.push(pending.digest());
-        let status = run(&*self.base, &*self.procedure, &answers, &digests)?;
+        let run = |resume| run(&*self.base, &*self.procedure, &answers, &digests, resume);
+        // A failed run tells its error in full only from the base.
+        let (status, carried) = match self.resume.as_deref().map(|r| run(Some(r))) {
+            Some(Ok(done)) => done,
+            _ => run(None)?,
+        };
         self.answers = answers;
         self.digests = digests;
         self.status = status;
+        self.carried = Arc::new(carried);
         Ok(())
     }
 

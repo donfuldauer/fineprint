@@ -41,7 +41,7 @@ use fineprint_dsl::ability::{AbilityAST, RuleKind, RuleModification, StaticEffec
 use fineprint_dsl::ability::{ActivatedAbilityAST, ActivationLimit, CostAST, EventKind, Layer};
 use fineprint_dsl::card::CardFaceDSL;
 use fineprint_dsl::expr::{
-    ObjectSelectorAST, PredicateAST, ReferenceAST, ValueExpressionAST, Zone,
+    ObjectSelectorAST, PlayerSelectorAST, PredicateAST, ReferenceAST, ValueExpressionAST, Zone,
 };
 use fineprint_dsl::mana::{Color, ManaSymbol};
 
@@ -962,6 +962,20 @@ pub(super) fn library_price_fault(rule: &RuleModification) -> Option<String> {
     };
     (!fixed || rule.params.contains_key("onlyMode"))
         .then(|| "CAST_PERMISSION from LIBRARY: its cost must be one fixed payment".into())
+}
+
+/// Whether nothing but the source of an ability pays `item`: it is tapped, sacrificed or gets or
+/// loses loyalty.
+fn takes_only_the_source(item: &CostAST) -> bool {
+    match item {
+        CostAST::TapSource => true,
+        CostAST::Loyalty { delta } => matches!(delta, ValueExpressionAST::Literal(_)),
+        CostAST::Sacrifice { selector, count } => {
+            *selector == ObjectSelectorAST::Ref(ReferenceAST::SelfRef)
+                && *count == ValueExpressionAST::Literal(1)
+        }
+        _ => false,
+    }
 }
 
 impl World {
@@ -4123,6 +4137,45 @@ impl World {
             })
     }
 
+    /// Whether `item` takes an attacking creature of the payer and there is none that it can take.
+    /// Making mana can't change that: nothing it does declares an attacker or unblocks one (CR
+    /// 508.1, 509.1h).
+    fn lacks_attacker(&self, req: &CastRequest, item: &CostAST) -> bool {
+        use crate::permanent::AttackState;
+        let player = req.caster;
+        if matches!(item, CostAST::ReturnToHand { .. }) && self.is_ninjutsu(req) {
+            return self.unblocked_returns(player).is_empty();
+        }
+        let Some(ObjectSelectorAST::Filter(filter)) = casting::selector_of(item) else {
+            return false;
+        };
+        let Some(predicate) = &filter.predicate else {
+            return false;
+        };
+        let own = PredicateAST::ControlledBy {
+            player: PlayerSelectorAST::Ref(ReferenceAST::Controller),
+        };
+        let attacks = |id: ObjectId| {
+            let permanent = self.permanents.get(id);
+            permanent.is_some_and(|p| p.combat().attack != AttackState::NotAttacking)
+                && self.live_controller(id) == Some(player)
+        };
+        let PredicateAST::And(parts) = &**predicate else {
+            return false;
+        };
+        let asks = |part: &PredicateAST| parts.iter().any(|p| p == part);
+        asks(&PredicateAST::Attacking)
+            && asks(&own)
+            && !self.permanents.ids().into_iter().any(attacks)
+    }
+
+    /// Whether the mana ability `s` may untap something.
+    fn can_untap(&self, s: &ManaSource) -> bool {
+        self.activation(s.source, &s.ability_id).is_some_and(|a| {
+            serde_json::to_string(&(&a.cost, &a.effect)).map_or(true, |text| text.contains("UNTAP"))
+        })
+    }
+
     /// CR 107.6, 601.2g: an untapped source that has to pay {Q} can be tapped for mana first, also
     /// for mana that nothing needs. `None` if that is no way: the cost has no mana to pay, so that
     /// no mana ability can be activated, or the source has no ability that taps and leaves it.
@@ -4236,6 +4289,9 @@ impl World {
         let items = payment_order(self, player, total.other());
         let mut budget = Budget::answering(offer);
         let waterbend = waterbend_mana(total.other());
+        if items.iter().any(|item| self.lacks_attacker(req, item)) {
+            return false;
+        }
         // A cost that no objects can pay, whatever makes the mana, needs no scratch board.
         let mut doubtful = false;
         if !items.is_empty() {
@@ -4269,6 +4325,13 @@ impl World {
                     a.timing != Some(fineprint_dsl::ability::ActivationTiming::Sorcery)
                 })
         });
+        // CR 107.5. A source that is tapped for mana can't be tapped again for the cost. Carrying out
+        // each such way only to see that would take most of the time of an offer.
+        let taps = |own: OwnSymbols| own.taps() && !own.untaps();
+        if self.request_symbols(req).is_some_and(taps) && !sources.iter().any(|s| self.can_untap(s))
+        {
+            sources.retain(|s| s.source != req.object || !s.uses_tap);
+        }
         let sacrificed: std::collections::BTreeSet<_> = sources
             .iter()
             .filter(|s| self.mana_ability_uses_up_source(player, s.source, &s.ability_id))
@@ -4303,6 +4366,17 @@ impl World {
         };
         // Whether there may be more ways to make the mana than are looked at.
         let cut = std::cell::Cell::new(false);
+        // If only the source pays besides mana, and can as it stands, then making mana with others
+        // doesn't get in its way.
+        let own_only = other
+            && !doubtful
+            && total.life_payment() == 0
+            && items.iter().all(|item| takes_only_the_source(item))
+            && {
+                let mut scratch = self.previewing(req);
+                let mut each = items.iter();
+                each.all(|item| scratch.preview_activation_cost(req, item))
+            };
         let mut pending = vec![(0, *cost, Vec::<(Method, ObjectId)>::new())];
         for _ in 0..4096 {
             let Some((start, remaining, selected)) = pending.pop() else {
@@ -4340,10 +4414,13 @@ impl World {
                 })
                 .peekable();
             // Simulate filters and life costs. Their output alone overstates available resources.
-            if !other
+            if (!other || own_only)
                 && !prove
                 && plans.peek().is_some_and(|plan| {
                     plan.activations.iter().all(|item| {
+                        if own_only && item.source == req.object {
+                            return false;
+                        }
                         self.activation(item.source, &item.ability_id)
                             .is_none_or(|ability| {
                                 !ability.cost.iter().any(|c| {
@@ -5516,7 +5593,11 @@ impl World {
     /// [`PayState::mana_sources`]. With `answers`, also the abilities that cause a triggered mana
     /// ability whose player has something to choose: one output for each choice, and what to pick
     /// and answer for it. Only a preview may use these, because the player decides (CR 608.2d).
-    fn listed_sources(
+    fn listed_sources(&self, p: PlayerId, answers: Option<&mut TriggerAnswers>) -> Vec<ManaSource> {
+        self.remembering(|| self.read_sources(p, answers))
+    }
+
+    fn read_sources(
         &self,
         p: PlayerId,
         mut answers: Option<&mut TriggerAnswers>,
@@ -8682,6 +8763,10 @@ impl World {
     // sorcery restriction requires priority even for a mana ability.
     // An absent timing allows the ordinary mana-payment window.
     fn mana_actions(&self, p: PlayerId, priority: bool) -> Vec<(ObjectId, String)> {
+        self.remembering(|| self.read_mana_actions(p, priority))
+    }
+
+    fn read_mana_actions(&self, p: PlayerId, priority: bool) -> Vec<(ObjectId, String)> {
         use fineprint_dsl::ability::ActivationTiming;
         self.mana_abilities(p)
             .into_iter()

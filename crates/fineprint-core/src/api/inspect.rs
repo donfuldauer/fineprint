@@ -11,8 +11,8 @@ use fineprint_base::ids::{EffectId, ObjectId, PlayerId, Timestamp};
 use fineprint_dsl::ability::RuleKind;
 
 use super::{
-    ApiError, ChoiceResponse, ChoiceSession, ChoiceType, IRulesEngine, MatchSessionId,
-    PlayerAction, RulesEngine, procedure,
+    ApiError, ChoiceResponse, ChoiceType, IRulesEngine, MatchSessionId, PlayerAction, RulesEngine,
+    procedure,
 };
 use crate::actions::{self, Allowance, Legality, Reason};
 use crate::api::host::{Board, World};
@@ -369,12 +369,8 @@ impl RulesEngine {
         }
         if !result.invalid_choice && pending.choice_type != ChoiceType::ShortcutResponse {
             let chunk = s.chunk.as_ref().ok_or(ApiError::NoPendingChoice)?;
-            let mut trial = ChoiceSession::replay(
-                chunk.base().clone(),
-                procedure(Default::default()),
-                chunk.answers(),
-            )
-            .map_err(|_| ApiError::Internal("choice replay failed".into()))?;
+            // With a tap of its own, the trial leaves the recorded world alone.
+            let mut trial = chunk.snapshot_with(procedure(Default::default()));
             let id = trial.pending().ok_or(ApiError::NoPendingChoice)?.request_id;
             result.invalid_choice = trial.submit(id, response.clone()).is_err();
         }
@@ -393,6 +389,18 @@ impl RulesEngine {
         player: PlayerId,
         cost: &ManaComponent,
     ) -> Result<Vec<AutoTapSolution>, ApiError> {
+        self.auto_taps(session, player, cost, |plans| plans.collect())
+    }
+
+    /// What `pick` makes of the solutions of [`Self::preview_auto_tap`]. Checking one takes time, so
+    /// only those that it asks for are checked.
+    pub(super) fn auto_taps<T>(
+        &self,
+        session: MatchSessionId,
+        player: PlayerId,
+        cost: &ManaComponent,
+        pick: impl FnOnce(&mut dyn Iterator<Item = AutoTapSolution>) -> T,
+    ) -> Result<T, ApiError> {
         let s = self.session(session)?;
         s.check_player(player)?;
         if s.is_over() {
@@ -403,10 +411,10 @@ impl RulesEngine {
         let stack = world.stack_top().unwrap_or(ObjectId::new(0));
         let view = self.get_player_view(session, Viewer::Player(player))?;
         let visible = Visible::new(&view, world);
+        let plans = mana::auto_taps_on(world, player, (stack, cost));
         let mut plans =
-            mana::preview_auto_tap_on(world, player, (stack, cost), mana::MAX_SOLUTIONS);
-        plans.retain(|plan| plan.activations.iter().all(|a| visible.contains(a.source)));
-        Ok(plans)
+            plans.filter(|plan| plan.activations.iter().all(|a| visible.contains(a.source)));
+        Ok(pick(&mut plans))
     }
 }
 
