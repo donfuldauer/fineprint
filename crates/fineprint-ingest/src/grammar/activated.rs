@@ -819,6 +819,8 @@ pub(super) fn activation<'a>(pair: Pair<'a, Rule>, envelope: &mut Value) -> Opti
     // CR 113.6b. An activation that returns its source from the graveyard
     // must start there, and all of its source costs must agree.
     let graveyard = body.as_str().starts_with("return ~ from your graveyard ")
+        // A cost that moves the source says where it is afterwards (CR 113.6m).
+        || !costs.as_str().contains('~') && moves_self_from_graveyard(body.as_str())
         || parts
             .clone()
             .flat_map(Pair::into_inner)
@@ -3192,6 +3194,9 @@ pub(super) fn keyword_action(
     if let Some(actor) = source.strip_suffix(" connives") {
         return Some(json!({"op":"CONNIVE","objects":targets.reference(actor)?}));
     }
+    if let Some((actor, n)) = source.split_once(" connives ") {
+        return Some(json!({"op":"CONNIVE","objects":targets.reference(actor)?,"n":amount(n)?}));
+    }
     if let Some(actor) = source.strip_suffix(" explores") {
         return Some(json!({"op":"EXPLORE","objects":targets.reference(actor)?}));
     }
@@ -3617,6 +3622,32 @@ impl super::semantic::Targets {
         }
         Some(json!({"op":"CREATE_CONTINUOUS_EFFECT","duration":{"kind":duration},"effects":[rule]}))
     }
+}
+
+/// CR 113.6m. Whether an instruction moves the source out of its controller's graveyard, and no
+/// earlier one puts it there. "Return ~ and target artifact card from your graveyard" does.
+pub(super) fn moves_self_from_graveyard(body: &str) -> bool {
+    // A quoted ability is the ability of another object, or works where that one says.
+    let own = body.split('"').step_by(2).collect::<String>();
+    if ["sacrifice ~", "destroy ~", "discard ~", "mill "]
+        .iter()
+        .any(|word| own.contains(word))
+    {
+        return false;
+    }
+    own.split(['.', ',']).any(|part| {
+        let Some((action, _)) = part.split_once(" from your graveyard") else {
+            return false;
+        };
+        let action = action.trim_start();
+        let action = action.strip_prefix("if you do ").unwrap_or(action);
+        let action = action.strip_prefix("then ").unwrap_or(action);
+        let action = action.strip_prefix("you may ").unwrap_or(action);
+        ["return ", "put ", "exile "]
+            .iter()
+            .find_map(|verb| action.strip_prefix(verb))
+            .is_some_and(|objects| objects.split(" and ").any(|object| object == "~"))
+    })
 }
 
 #[cfg(test)]

@@ -591,12 +591,14 @@ fn dispatch<H: FlowHost>(
                 }
             };
             let written = repeated.as_deref().unwrap_or(cost.as_slice());
+            let required = *mandatory == Some(true)
+                || body.is_empty() && life_already_chosen(cost_x.as_ref(), written);
             let paid = match first_player(host, ctx, payer)? {
                 Some(p) => host.pay_resolution_cost(
                     choices,
                     p,
                     printed.as_ref().map_or(written, |c| c.as_slice()),
-                    *mandatory == Some(true),
+                    required,
                     &mut success,
                 )?,
                 None => false,
@@ -647,6 +649,22 @@ fn dispatch<H: FlowHost>(
 // ---------------------------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------------------------
+
+// CR 119.4, 608.2d. "Pay any amount of life": choosing the number was the decision, so the
+// payment of that much life isn't offered a second time.
+fn life_already_chosen(
+    cost_x: Option<&ValueExpressionAST>,
+    cost: &[fineprint_dsl::ability::CostAST],
+) -> bool {
+    use fineprint_dsl::ability::CostAST;
+    matches!(cost_x, Some(ValueExpressionAST::Memory(key)) if key.starts_with("resolution.number."))
+        && matches!(
+            cost,
+            [CostAST::PayLife {
+                amount: ValueExpressionAST::X
+            }]
+        )
+}
 
 // CR 105.4, 201.4, 205.3. A name is one registered string, including
 // punctuation. The generic name validator checks syntax only, so also

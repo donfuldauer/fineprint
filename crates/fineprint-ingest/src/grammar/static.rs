@@ -380,11 +380,9 @@ fn cast_limit(pair: Pair<'_, Rule>, envelope: &mut Value) -> Option<Vec<Value>> 
         let mut activation = prohibit.clone();
         activation["action"] = json!("ACTIVATE");
         if let Some(kinds) = action.strip_prefix("spells or activate abilities of ") {
-            // CR 602.5. The player restriction applies to activations
-            // from any zone, including mana abilities and cycling.
-            let mut filter = selection::filter(kinds, false)?;
-            filter["zones"] = json!(fineprint_dsl::expr::Zone::ALL);
-            activation["objects"] = filter;
+            // CR 109.2. A kind of permanent with no word for a zone means the
+            // permanents on the battlefield, not the cards in other zones.
+            activation["objects"] = selection::filter(kinds, false)?;
         } else if action != "spells or activate abilities" {
             return None;
         }
@@ -8166,12 +8164,8 @@ mod tests {
                 .len(),
             3
         );
-        assert!(
-            activation["objects"]["zones"]
-                .as_array()
-                .unwrap()
-                .contains(&json!("HAND"))
-        );
+        // CR 109.2.
+        assert_eq!(activation["objects"]["zones"], json!(["BATTLEFIELD"]));
         assert_eq!(
             rules("You can't cast spells from anywhere other than your hand.")[0]["exceptFrom"],
             json!(["HAND"])

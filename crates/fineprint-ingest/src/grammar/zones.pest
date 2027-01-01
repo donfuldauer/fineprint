@@ -64,7 +64,9 @@ control_series = { "gain control of " ~ subject ~ " until end of turn" ~ (take_g
 take_group = { ". untap " ~ ("them" | "those creatures" | "those permanents" | "those artifacts") ~ ". they " }
 take_single = { ", untap " ~ ("it" | "that creature" | "that permanent" | "that artifact") ~ ", and it " }
 control_recipient = { "the player to your right" | "the player to your left" | "target player" | "target opponent" | "that player" | "that opponent" | object_player }
-control_change = { ("gain control of " | control_recipient ~ " gains control of ") ~ subject ~ (" " ~ duration)? }
+control_change = { ("gain control of " | control_recipient ~ " gains control of ") ~ (spell_target ~ !(" or " | ", ") | subject) ~ (" " ~ duration)? ~ spell_retarget? }
+// CR 115.7d. Only with control of a spell.
+spell_retarget = { (". you may choose new targets for " | " and you may choose new targets for ") ~ ("it" | "that spell") }
 exchange_control = { "exchange control of " ~ subject ~ (" and " ~ subject)? }
 
 search_other = { "search " ~ ("target player's" | "target opponent's" | "that player's" | "that opponent's" | "its controller's" | "its owner's") ~ (" graveyard, hand, and library" | " library") }

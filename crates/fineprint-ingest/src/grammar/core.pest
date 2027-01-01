@@ -16,7 +16,7 @@ keyword_action = {
     | "amass " ~ (!number ~ word ~ " ")? ~ number
     | ("exert " | "detain " | "suspect " | "airbend " | "heal " | "goad ") ~ subject
     | "harness ~"
-    | subject ~ (" explores" | " connives" | " endures " ~ number)
+    | subject ~ (" explores" | " connives" ~ (" " ~ number)? | " endures " ~ number)
 }
 effect = _{ computed | basic_effect }
 emblem = { ("you get " | player ~ (" gets " | " get ")) ~ "an emblem with " ~ quoted_grant ~ (" and " ~ quoted_grant)* }

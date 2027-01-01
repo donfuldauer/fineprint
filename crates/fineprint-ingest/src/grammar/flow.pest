@@ -164,7 +164,7 @@ death_redirect = { "if " ~ ("that " ~ ("creature or luminary" | "creature" | "pe
 measured_redraw = { "draw that many cards" ~ (" plus " ~ number)? }
 measured_follow = { measured_redraw | ("you gain " | "you lose ") ~ ("life equal to " ~ measured_total | number ~ " life for each " ~ measured_item)
     | "draw " ~ ("cards equal to " ~ measured_total | quantity ~ " card" ~ "s"? ~ " for each " ~ measured_item)
-    | "for each " ~ measured_item ~ ", " ~ measured_count
+    | "for each " ~ measured_item ~ ", " ~ measured_count ~ (" and " ~ measured_count)* ~ &(EOI | ".")
     | measured_count ~ " for each " ~ measured_item }
 measured_count = { token | put | draw | life | damage }
 measured_total = _{ lost_amount | dealt_amount | "the number of " ~ measured_item }

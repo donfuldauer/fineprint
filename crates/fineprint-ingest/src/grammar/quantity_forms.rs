@@ -345,6 +345,87 @@ pub(super) fn settle_later(text: &str, ability: AbilityAST) -> Option<AbilityAST
     serde_json::from_value(line).ok()
 }
 
+/// "Whenever you cast a spell with one or more red mana symbols in its mana cost, create that
+/// many ..." The spell may have left the stack by then, so the symbols are read through the
+/// binding, which keeps its last known information (CR 608.2h). The line has no intervening "if"
+/// of its own (CR 603.4); the one written here can't change between the two checks.
+pub(super) fn symbol_cast(
+    text: &str,
+    read: impl Fn(&str) -> Option<AbilityAST>,
+) -> Option<AbilityAST> {
+    let (head, body) = text.split_once(" mana symbols in its mana cost, create that many ")?;
+    let (head, color) = head.split_once(" with one or more ")?;
+    if !head.starts_with("whenever you cast ")
+        || !head.ends_with(" spell")
+        || !["white", "blue", "black", "red", "green"].contains(&color)
+        || names_x(body)
+        || !body.trim_end_matches('.').ends_with(" creature tokens")
+    {
+        return None;
+    }
+    let ability = read(&format!("{head}, create x {body}"))?;
+    let mut line = serde_json::to_value(ability).ok()?;
+    let event = line.get_mut("trigger")?.get_mut("event")?;
+    if event["kind"] != "CAST" || !event["bind"].is_null() {
+        return None;
+    }
+    event["bind"]["object"] = json!("$triggerSubject");
+    let symbols = json!({"AGGREGATE":{"op":"SUM","attr":"MANA_SYMBOLS","color":{"name":color},
+        "selector":{"ref":"BOUND","var":"$triggerSubject"}}});
+    let [step] = line.get_mut("effect")?.as_array_mut()?.as_mut_slice() else {
+        return None;
+    };
+    if step["op"] != "CREATE_TOKEN" || step["count"] != "X" {
+        return None;
+    }
+    step["count"] = symbols.clone();
+    line["interveningIf"] = json!({"pred":"COMPARE","cmp":"GE","lhs":symbols,"rhs":{"LITERAL":1}});
+    serde_json::from_value(line).ok()
+}
+
+/// CR 107.3i. A line that says what X is leaves no number for its controller to choose. A reading
+/// in which only a part of the line got the definition is not a reading of it.
+pub(super) fn settles_x(text: &str, ability: &AbilityAST) -> bool {
+    serde_json::to_value(ability).is_ok_and(|v| value_settles_x(text, &v))
+}
+
+/// `settles_x` for instructions that aren't an ability yet.
+pub(super) fn value_settles_x(text: &str, v: &Value) -> bool {
+    // A payment, a choice or an earlier action gives these their number where it is made.
+    if !text.contains(WHERE)
+        || ["{x}", "pay x ", "the chosen number", " this way"]
+            .iter()
+            .any(|word| text.contains(word))
+    {
+        return true;
+    }
+    !leaves_x(v)
+}
+
+/// Whether `v` uses an X that no instruction around it defines.
+fn leaves_x(v: &Value) -> bool {
+    match v {
+        Value::Array(items) => items.iter().any(leaves_x),
+        Value::Object(map) if map.get("op").is_some_and(|op| op == "REPEAT") => {
+            if map.contains_key("withX") {
+                leaves_x(&v["withX"])
+            } else {
+                map.values().any(leaves_x)
+            }
+        }
+        Value::Object(map) if map.contains_key("costX") => leaves_x(&v["costX"]),
+        Value::Object(map) => map.iter().any(|(key, v)| {
+            v == "X"
+                && matches!(
+                    key.as_str(),
+                    "count" | "amount" | "lhs" | "rhs" | "value" | "power" | "toughness"
+                )
+                || leaves_x(v)
+        }),
+        _ => false,
+    }
+}
+
 /// CR 109.5. Amounts of an event are read only where the line begins with that event.
 pub(super) fn permits(text: &str) -> bool {
     // Only quantity_reveal keeps the revealed cards.

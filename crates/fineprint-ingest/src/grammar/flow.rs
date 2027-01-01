@@ -170,31 +170,36 @@ fn measured_pair(
     if let Some(n) = extra {
         amount = json!({"MATH":{"op":"ADD","lhs":n,"rhs":amount}});
     }
-    let consequence = if let Some(body) = effect {
-        let mut step = targets.instruction(vocab, body.into_inner().next()?)?;
-        let field = match step["op"].as_str()? {
-            "CREATE_TOKEN" | "CREATE_PREDEFINED_TOKEN" | "PUT_COUNTERS" | "DRAW" => "count",
-            "DEAL_DAMAGE" | "GAIN_LIFE" | "LOSE_LIFE" => "amount",
-            _ => return None,
-        };
-        let scale = step[field].take();
-        scale["LITERAL"].as_i64()?;
-        if scale["LITERAL"] != 1 {
-            amount = json!({"MATH":{"op":"MUL","lhs":scale,"rhs":amount}});
+    let mut steps = vec![action.clone()];
+    if let Some(body) = effect {
+        // CR 608.2c. "For each ..., A and B" repeats both instructions.
+        for body in std::iter::once(body).chain(parts) {
+            let mut step = targets.instruction(vocab, body.into_inner().next()?)?;
+            let field = match step["op"].as_str()? {
+                "CREATE_TOKEN" | "CREATE_PREDEFINED_TOKEN" | "PUT_COUNTERS" | "DRAW" => "count",
+                "DEAL_DAMAGE" | "GAIN_LIFE" | "LOSE_LIFE" => "amount",
+                _ => return None,
+            };
+            let scale = step[field].take();
+            scale["LITERAL"].as_i64()?;
+            step[field] = if scale["LITERAL"] == 1 {
+                amount.clone()
+            } else {
+                json!({"MATH":{"op":"MUL","lhs":scale,"rhs":amount}})
+            };
+            steps.push(step);
         }
-        step[field] = amount;
-        step
     } else if text.starts_with("draw ") {
-        json!({"op":"DRAW","player":{"ref":"CONTROLLER"},"count":amount})
+        steps.push(json!({"op":"DRAW","player":{"ref":"CONTROLLER"},"count":amount}));
     } else {
         let action = if text.starts_with("you gain ") {
             "GAIN_LIFE"
         } else {
             "LOSE_LIFE"
         };
-        json!({"op":action,"player":{"ref":"CONTROLLER"},"amount":amount})
-    };
-    Some(json!({"op":"REPEAT","times":{"LITERAL":1},"body":[action,consequence]}))
+        steps.push(json!({"op":action,"player":{"ref":"CONTROLLER"},"amount":amount}));
+    }
+    Some(json!({"op":"REPEAT","times":{"LITERAL":1},"body":steps}))
 }
 
 // CR 601.2b–c, 702.174m. Only additional payments already

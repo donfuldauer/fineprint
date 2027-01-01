@@ -1168,6 +1168,15 @@ pub(super) fn possible(action: &Value) -> Option<Option<Value>> {
         "rhs":action["count"]})))
 }
 
+/// Whether the subject of an event is what the source enchants, alone or with what is said about
+/// it ("enchanted Gate").
+fn names_host(subject: &Value) -> bool {
+    subject["ref"] == "ENCHANTED"
+        || subject["conditions"]
+            .as_array()
+            .is_some_and(|all| all.iter().any(names_host))
+}
+
 pub(super) fn compile(
     vocab: &RulesVocabulary,
     id: &str,
@@ -1180,12 +1189,14 @@ pub(super) fn compile(
         compile_once(vocab, id, span, anchor, text, printed)
             .and_then(|ability| super::quantity_forms::settle_later(text, ability))
             .filter(|ability| super::group_forms::tallies_settled(text, ability))
+            .filter(|ability| super::quantity_forms::settles_x(text, ability))
     };
     read(text)
         .or_else(|| super::reword::second_reading(text, read))
         .or_else(|| super::damage_forms::mark(text).and_then(|text| read(&text)))
         .or_else(|| super::damage_forms::printed(vocab, id, span, anchor, text))
         .or_else(|| super::quantity_forms::other_reading(text, read))
+        .or_else(|| super::quantity_forms::symbol_cast(text, read))
         .or_else(|| {
             super::parts::compile(
                 text,
@@ -1193,6 +1204,8 @@ pub(super) fn compile(
                 &|text| compile(vocab, id, span, None, text, (None, None)),
             )
         })
+        // A fallback can reword the definition out of the line it reads.
+        .filter(|ability| super::quantity_forms::settles_x(text, ability))
 }
 
 fn compile_once(
@@ -1350,11 +1363,11 @@ fn compile_once(
     if body.as_rule() == Rule::add_mana {
         return serde_json::from_value(envelope).ok();
     }
+    // CR 113.6m. An Aura can move itself as the enchanted permanent leaves the battlefield.
     if targets.event
         && !targets.departure
-        && body.as_str().contains("return ~ from your graveyard ")
-        // CR 603.10a. The Aura is still on the battlefield as the enchanted permanent dies.
-        && envelope["trigger"]["event"]["subject"]["ref"] != "ENCHANTED"
+        && super::activated::moves_self_from_graveyard(body.as_str())
+        && !names_host(&envelope["trigger"]["event"]["subject"])
     {
         envelope["functionsIn"] = json!(["GRAVEYARD"]);
     }
