@@ -220,9 +220,12 @@ unique_name_in_owner = true
 theme_override_constants/h_separation = 6
 theme_override_constants/v_separation = 6
 
-[node name="Matches" type="Label" parent="Gutter/Frame/Body/Catalog"]
+[node name="Matches" type="Label" parent="Gutter/Frame/Body/Catalog/Filters"]
 unique_name_in_owner = true
+custom_minimum_size = Vector2(150, 0)
+size_flags_horizontal = 3
 theme_type_variation = &"Hint"
+horizontal_alignment = 2
 clip_text = true
 accessibility_live = 1
 

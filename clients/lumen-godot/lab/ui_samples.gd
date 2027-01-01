@@ -66,6 +66,7 @@ static func context(send: Callable, change := {}) -> UiTypes.DecisionContext:
 	var c := UiTypes.DecisionContext.new()
 	c.label = label
 	c.face = object
+	c.avatar = func(id: String) -> String: return HEROES[id.to_int()]
 	c.ability = func(key: String, _id: String) -> String:
 		var f := object(key)
 		return "Add {%s}" % f.land_colors[0] if f and f.land_colors else "Tap: add one mana"

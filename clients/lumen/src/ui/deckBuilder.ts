@@ -320,6 +320,7 @@ export function buildDeck(host: HTMLElement, state: MenuState, deps: UiDeps, ope
     nothing.hidden = found.length > 0;
     wipe.hidden = !filters.text;
     legal.hidden = !cards.judges(format) && !leaderly();
+    reset.hidden = !(filters.text || filters.set || filters.read || !filters.legal || filters.colors.size || filters.values.size || filters.types.size || filters.rarities.size);
     chips.forEach((sync) => sync());
     if (view === "piles" && !same) show("cards");
   }
@@ -373,7 +374,7 @@ export function buildDeck(host: HTMLElement, state: MenuState, deps: UiDeps, ope
   const order = select("Group the deck by", [["type", "By type"], ["value", "By mana value"]]);
   order.value = place.grouping;
   order.onchange = () => { place.grouping = order.value as Grouping; remember(); redraw(); };
-  const hand = button("lx-button", () => sampleHand(host, deps, deck, cards), "Sample hand");
+  const hand = button("chip wide", () => sampleHand(host, deps, deck, cards), "Sample hand");
   const say = (text: string) => { status.dataset.state = "error"; status.textContent = text; };
 
   function redraw() {
@@ -464,7 +465,7 @@ export function buildDeck(host: HTMLElement, state: MenuState, deps: UiDeps, ope
     }));
     basics.hidden = suggest.hidden = !basics.childElementCount;
   }
-  const suggest = button("lx-button", () => change(() => {
+  const suggest = button("chip wide", () => change(() => {
       const lands = basicLands(cards, deck, format);
       const wanted = suggestLands(deck.main, cards, state.formats.find((f) => f.id === format)?.size ?? 60);
       const { needs } = statsOf(deck.main, cards);
@@ -593,8 +594,8 @@ export function buildDeck(host: HTMLElement, state: MenuState, deps: UiDeps, ope
         el("div", "db-search", el("label", "lx-input", icon("search"), box, wipe), help, tabs, el("label", "size", icon("library"), slider)),
         el("div", "db-filters", el("div", "group", ...colorChips, match), attrs(el("div", "group", ...valueChips), { role: "group", "aria-label": "Mana value" }),
           drop("Type", () => filters.types.size, ...types.map((t) => pick("types", t))), drop("Rarity", () => filters.rarities.size, ...RARITIES.map((r) => pick("rarities", r))),
-          cards.sets.length > 1 && sets, sort, legal, read, reset),
-        summary, wall.node, nothing, piles),
+          cards.sets.length > 1 && sets, sort, legal, read, reset, summary),
+        wall.node, nothing, piles),
       el("section", "db-draft", el("div", "db-front", front, el("div", "", status, makeup)), curve, mana, basics,
         el("div", "db-order", order, suggest, hand), lists, more))));
   peek(sheet, deps, lists, (id) => cards.get(id)?.face);

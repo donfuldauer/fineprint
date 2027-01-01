@@ -6,7 +6,7 @@
 dialog.lx-builder { padding: max(var(--edge), env(safe-area-inset-top)) max(var(--edge), env(safe-area-inset-right)) max(var(--edge), env(safe-area-inset-bottom)) max(var(--edge), env(safe-area-inset-left)); }
 .lx-builder .db-shell {
   width: 100%; height: 100%; min-height: 26rem; display: grid;
-  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); gap: .7rem; padding: clamp(.6rem, 1vw, 1rem);
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); gap: .7rem; padding: clamp(.6rem, 1.3vw, 1.3rem);
   border: 1px solid var(--lx-line); border-radius: 1rem;
   background: radial-gradient(ellipse at 0 0, #393039 0%, transparent 54%), #100e17;
   box-shadow: inset 0 0 0 4px #120f16, inset 0 0 0 5px #e4c38622, 0 18px 60px #000a;
@@ -20,7 +20,7 @@ dialog.lx-builder { padding: max(var(--edge), env(safe-area-inset-top)) max(var(
 .db-top .title { flex: 0 1 22rem; min-width: 9rem; font-weight: 700; }
 .db-top .gap { flex: 1; }
 .db-top .redo .lx-icon { scale: -1 1; }
-.db-shell select, .db-gallery select, .lx-builder-popup textarea, .lx-builder-popup input {
+.lx-builder-popup textarea, .lx-builder-popup input {
   font: inherit; color: var(--lx-ink); background: #15111c; border: 1px solid var(--lx-line); border-radius: 5px;
   min-height: var(--lx-touch); padding: .3rem .5rem; min-width: 0; max-width: 100%; color-scheme: dark;
 }
@@ -34,15 +34,19 @@ dialog.lx-builder { padding: max(var(--edge), env(safe-area-inset-top)) max(var(
 .db-search .size input { width: 7rem; accent-color: var(--lx-gold); }
 .db-search .lx-segments { flex: none; }
 .db-filters { flex-wrap: wrap; gap: .4rem .8rem; }
-.db-filters .group { gap: .2rem; }
-.lx .chip { min-width: 2rem; min-height: 2rem; padding: .1rem .5rem; border-radius: 5px; border: 1px solid var(--lx-line); background: #15111c; color: var(--lx-dim); font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
-.lx .chip.gem { display: inline-flex; align-items: center; justify-content: center; gap: .35rem; padding: .1rem .25rem; }
-.lx .chip.gem:not([aria-pressed=true]) .lx-mana { opacity: .72; }
-.lx .chip:hover { color: var(--lx-ink); border-color: var(--lx-gold); }
-.lx .chip[aria-pressed=true] { color: #2b1704; border-color: var(--lx-gold-hi); background: linear-gradient(#ffe2a4, #dd9b40); }
+.db-filters .group { gap: .3rem; }
+.db-filters > .lx-hint { margin-left: auto; }
+.db-filters > .lx-button { min-height: 2rem; font-size: .82rem; }
+.lx .db-filters select { min-height: 2rem; padding-block: .1rem; }
+.lx-builder .chip { min-width: 2rem; min-height: 2rem; padding: .1rem .5rem; border-radius: 5px; box-shadow: 0 0 0 1px var(--lx-line); background: #15111c; color: var(--lx-dim); font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
+.lx-builder .chip.wide { padding-inline: .85rem; }
+.lx-builder .chip.gem { display: inline-flex; align-items: center; justify-content: center; gap: .35rem; padding: .1rem .25rem; }
+.lx-builder .chip.gem:not([aria-pressed=true]) .lx-mana { opacity: .72; }
+.lx-builder .chip:hover { color: var(--lx-ink); box-shadow: 0 0 0 1px var(--lx-gold); }
+.lx-builder .chip[aria-pressed=true] { color: #2b1704; box-shadow: 0 0 0 1px var(--lx-gold-hi); background: linear-gradient(#ffe2a4, #dd9b40); }
 .chip.many i { width: 1.4rem; height: 1.4rem; border-radius: 50%; background: conic-gradient(#f6e3a8 20%, #4da3ff 0 40%, #7b5a96 0 60%, #ff6a3d 0 80%, #5fce6b 0); }
 .db-menu { position: relative; }
-.lx .db-menu summary { list-style: none; cursor: pointer; min-height: 2rem; padding: .3rem .7rem; border-radius: 5px; border: 1px solid var(--lx-line); background: #15111c; color: var(--lx-dim); font-weight: 700; }
+.lx .db-menu summary { list-style: none; cursor: pointer; min-height: 2rem; padding: .35rem .85rem; border-radius: 5px; border: 1px solid var(--lx-line); background: #15111c; color: var(--lx-dim); font-weight: 700; }
 .db-menu summary::-webkit-details-marker { display: none; }
 .db-menu summary:hover, .db-menu[open] summary, .db-menu.on summary { color: var(--lx-gold-hi); border-color: var(--lx-gold); }
 .db-menu .drop { position: absolute; z-index: 6; top: calc(100% + .3rem); left: 0; display: flex; flex-wrap: wrap; gap: .35rem; width: max-content; max-width: min(20rem, 80vw); max-height: 50vh; overflow: auto; padding: .7rem; border-radius: 8px; border: 1px solid var(--lx-line); background: #1b1722; box-shadow: 0 12px 30px #000c; }
@@ -50,7 +54,7 @@ dialog.lx-builder { padding: max(var(--edge), env(safe-area-inset-top)) max(var(
 .db-menu.help dl { display: grid; grid-template-columns: auto 1fr; gap: .25rem .9rem; margin: 0; }
 .db-menu.help dt { font-family: ui-monospace, monospace; color: var(--lx-gold-hi); user-select: text; -webkit-user-select: text; }
 .db-menu.help dd { margin: 0; color: var(--lx-dim); }
-@media (pointer: coarse) { .lx .chip, .lx .db-menu summary { min-height: 44px; min-width: 40px; } .lx .db-menu summary { padding-top: .75rem; } }
+@media (pointer: coarse) { .lx-builder .chip, .lx .db-menu summary { min-height: 44px; min-width: 40px; } .lx .db-menu summary { padding-top: .75rem; } }
 
 /* The wall of cards */
 .db-wall, .db-lists, .db-list, .db-piles, .db-report, .db-preview { overflow: auto; overscroll-behavior: contain; }
@@ -104,15 +108,17 @@ dialog.lx-builder { padding: max(var(--edge), env(safe-area-inset-top)) max(var(
 .db-curve .creatures { height: calc(var(--creatures) * 100%); background: #dd9b40; }
 .db-curve .others { height: calc(var(--others) * 100%); background: #6d8fc4; border-radius: 3px 3px 0 0; }
 .lx .db-curve button:hover, .lx .db-curve button[aria-pressed=true] { background: #ffffff14; color: var(--lx-gold-hi); }
-.db-mana { display: flex; flex-wrap: wrap; gap: .15rem .8rem; font-size: .76rem; color: var(--lx-dim); }
+.db-mana > span { display: inline-flex; align-items: center; gap: .35rem; }
+.db-mana { display: flex; flex-wrap: wrap; gap: .15rem 1rem; font-size: .76rem; color: var(--lx-dim); }
 .db-mana .short { color: var(--lx-bad); }
 .db-basics { flex-wrap: wrap; gap: .3rem; }
 .db-basics .chip { min-width: 3.1rem; }
 .db-order { flex-wrap: wrap; }
-.db-order { gap: .3rem; } .db-order .lx-button { font-size: .78rem; padding-inline: .6rem !important; min-height: 2rem; }
-.db-order select { margin-right: auto; }
-.db-order .lx-button, .db-top .lx-button { white-space: nowrap; }
-.lx .db-order select { min-height: 2rem; padding: .1rem .4rem; }
+.db-order { gap: .4rem; }
+.db-order select { flex: 1 1 6.5rem; }
+.db-order .chip, .db-top .lx-button { white-space: nowrap; }
+.lx .db-order select { min-height: 2rem; padding-block: .1rem; }
+.lx .db-order .chip { color: var(--lx-ink); }
 .db-lists { flex: 1; min-height: 6rem; margin-inline: -.3rem; padding-inline: .3rem; scrollbar-gutter: stable; }
 .db-zone { padding-bottom: .5rem; border-radius: 6px; }
 .lx .db-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: baseline; gap: .5rem; width: 100%; padding: .35rem .6rem; border-radius: 5px; background: #2a2330; border-bottom: 1px solid var(--lx-line); }
@@ -165,7 +171,7 @@ dialog.lx-builder { padding: max(var(--edge), env(safe-area-inset-top)) max(var(
 .lx-builder-popup section { padding: 1.5rem; width: min(100%, 36rem); min-width: 0; display: grid; gap: .8rem; overflow-wrap: anywhere; }
 .lx-builder-popup section.wide { width: min(100%, 90rem); }
 .lx-builder-popup .actions { justify-content: end; flex-wrap: wrap; }
-.lx-builder .lx-primary, .lx-builder-popup .lx-primary { flex: 1; min-width: 0; padding: .6rem !important; font-weight: 800; }
+.lx-builder .lx-primary, .lx-builder-popup .lx-primary { flex: 1; min-width: 0; padding: .6rem 2rem !important; font-weight: 800; }
 .lx-builder .lx-primary:enabled, .lx-builder-popup .lx-primary:enabled { color: #2b1704; }
 .lx-builder-popup textarea { user-select: text; -webkit-user-select: text; resize: vertical; }
 .db-preview { max-height: 24vh; scrollbar-color: var(--lx-gold) transparent; white-space: pre-wrap; user-select: text; }
@@ -195,7 +201,7 @@ dialog.lx-builder { padding: max(var(--edge), env(safe-area-inset-top)) max(var(
 .lx-deck:disabled { opacity: .55; }
 
 /* Between two games: the main deck and the sideboard side by side. */
-.lx-side .db-shell { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); width: min(100%, 72rem); }
+.lx-side .db-shell { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); width: min(100%, 78rem); }
 .lx-side .db-body { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .lx-side .db-list { flex: 1; padding: .2rem; }
 .lx-side h2 { color: var(--lx-gold-hi); font-size: 1.1rem; }
@@ -205,7 +211,8 @@ dialog.lx-builder { padding: max(var(--edge), env(safe-area-inset-top)) max(var(
 .lx-side .db-foot .db-report { flex: 1 1 14rem; max-height: 6rem; }
 .lx-side .db-foot .field { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .8rem; }
 .lx-side .db-foot .actions { margin-left: auto; }
-.lx-side .db-foot .lx-primary { white-space: nowrap; padding-inline: 1.6rem !important; }
+.lx-side .db-foot .lx-primary { white-space: nowrap; padding-inline: 2.4rem !important; }
+.lx-side .db-foot .actions { gap: .9rem; }
 
 @media (max-width: 80rem) { .db-top { flex-wrap: wrap; } .db-top .gap { display: none; } .db-top .db-save { margin-left: auto; } }
 @media (max-width: 64rem) { .db-search { flex-wrap: wrap; } .db-search .lx-input { flex-basis: 60%; } }

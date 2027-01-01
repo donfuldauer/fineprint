@@ -20,6 +20,8 @@ var _title := ""
 var _marks: Array[Array] = []
 ## A short remark in front of the cost, for example "+1".
 var _note := ""
+## The list of drawing orders does not keep a picture alive.
+var _pictures: Array[Texture2D] = []
 var _tools: PanelContainer
 var _make_tools: Callable
 
@@ -97,11 +99,13 @@ func _paint() -> void:
 	box.border_color = Color(hue, 0.9)
 	button.draw_style_box(box, Rect2(Vector2.ZERO, button.size))
 	var right := button.size.x - 8.0
+	_pictures.clear()
 	if face and face.cost:
 		var symbols := DeckCatalog.symbols(DeckCatalog.front_name(face.cost))
 		for i in range(symbols.size() - 1, -1, -1):
 			right -= SYMBOL
 			var picture := UiKit.symbol(symbols[i], int(SYMBOL), button)
+			if picture: _pictures.append(picture)
 			if picture: button.draw_texture_rect(picture, Rect2(right, (button.size.y - SYMBOL) * 0.5, SYMBOL, SYMBOL), false)
 			else: right = _word(symbols[i], right + SYMBOL, UiKit.color(&"dim"), true)
 			right -= 1.5

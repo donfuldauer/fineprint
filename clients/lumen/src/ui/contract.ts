@@ -340,6 +340,8 @@ export interface DecisionContext {
   /** Printed face of a visible object, for picture lists. */
   face(id: string): CardFace | null;
   portrait(face: CardFace, width: number): Promise<HTMLCanvasElement>;
+  /** Address of the portrait of "PLAYER_n". */
+  avatar?(player: string): string | null;
   manaGlyph(symbol: string, size: number): SVGSVGElement;
   sound: Sound;
   /** Ability text for an activated ability when known. */

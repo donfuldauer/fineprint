@@ -428,7 +428,7 @@ function divide(q: Of<"DIVIDE_VALUE">, ctx: Context) {
     const start = recipients.length === 1 ? total : min;
     const s = stepper(names.get(keys[i])!, min, total, start, () => p.changed());
     const face = ctx.face(keys[i]);
-    box.append(el("div", "lx-share", face ? el("span", "thumb", picture(ctx.portrait, face, 90)) : el("span", "thumb glyph", icon("person")),
+    box.append(el("div", "lx-share", p.thumb(keys[i], face) ?? el("span", "thumb glyph", icon("person")),
       el("span", "text", el("b", "", names.get(keys[i])), BigInt(min) > 0n && el("small", "", "At least " + min)), s.element));
     return s;
   });

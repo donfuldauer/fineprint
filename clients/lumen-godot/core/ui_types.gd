@@ -250,6 +250,8 @@ class DecisionContext:
 	var on_table: Callable
 	## (id: String) -> CardFace or null.
 	var face: Callable
+	## (id: String) -> String. The illustration of a player's portrait, or "".
+	var avatar: Callable
 	## (object: String, ability_id: String) -> String.
 	var ability: Callable
 	## (label: String) -> TriggerInfo, or null when the text is something else.

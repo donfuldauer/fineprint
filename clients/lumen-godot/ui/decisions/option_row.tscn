@@ -17,6 +17,11 @@ grow_horizontal = 2
 grow_vertical = 2
 theme_override_constants/separation = 10
 
+[node name="Gap" type="Control" parent="Row"]
+unique_name_in_owner = true
+visible = false
+mouse_filter = 2
+
 [node name="Lead" type="PanelContainer" parent="Row"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(37.6, 37.6)

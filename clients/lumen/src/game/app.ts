@@ -11,7 +11,7 @@ import { COMPANIONS } from "../companions/index";
 import type { BattlefieldId, CardFace, CardObject, Cards, CompanionId, QualityTier, SleeveId, Sound, StageEvent, Vfx } from "../contracts";
 import { connect, type Host } from "../host/client";
 import type { Frame, Preferences } from "../host/protocol";
-import { freePortrait } from "../portraits";
+import { faceArt, freePortrait } from "../portraits";
 import { Stage } from "../stage/stage";
 import { guessTier } from "../stage/quality";
 import { createDecision, createHud, createMenus } from "../ui/index";
@@ -708,6 +708,7 @@ export class App {
     const { view } = frame;
     const context: DecisionContext = {
       label: (id) => this.label(id), face: (id) => this.face(id), portrait: this.deps.portrait, manaGlyph, sound: this.sound,
+      avatar: (id) => { const art = faceArt(match.avatars.get(id) ?? ""); return art ? this.deps.artUrl(art) : null; },
       onTable: (id) => match.frame!.view.zones.battlefield.some((c) => c.objectId === id),
       ability: (object, id) => this.ability(object, id), legal: (answer) => match.host.legal(answer),
       canMulligan: q.choiceType === "MULLIGAN_DECISION", casting: frame.casting ? this.label(frame.casting) : null,

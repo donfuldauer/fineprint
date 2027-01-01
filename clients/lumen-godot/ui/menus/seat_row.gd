@@ -51,3 +51,5 @@ func _paint() -> void:
 func fit(narrow: bool) -> void:
 	(%Choices as BoxContainer).vertical = narrow
 	(%Gap as Control).visible = not narrow
+	# One above the other, they fill the row, which leaves a long one free to wrap.
+	for part: Segments in [%Kind, %Level]: part.size_flags_horizontal = SIZE_EXPAND_FILL if narrow else SIZE_FILL

@@ -153,6 +153,8 @@ static func append(into: RichTextLabel, text: String, size := 16) -> void:
 	var at := 0
 	for found in _symbols.search_all(text):
 		if found.get_start() > at: into.add_text(text.substr(at, found.get_start() - at))
+		# The symbols of one price stay on one line.
+		elif at > 0: into.add_text("\u202f")
 		var name := found.get_string(1)
 		var picture := symbol(name, size, into)
 		if picture: into.add_image(picture, size, size, Color.WHITE, INLINE_ALIGNMENT_CENTER, Rect2(), null, false, "", RichTextLabel.IMAGE_UNIT_PIXEL, RichTextLabel.IMAGE_UNIT_PIXEL, symbol_name(name))

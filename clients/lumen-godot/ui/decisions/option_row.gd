@@ -14,24 +14,35 @@ func fill(o: ChoicePanel.Option) -> OptionRow:
 	if o.end:
 		(%End as Control).show()
 		(%End as Control).add_child(UiKit.rich(o.end, &"RichStrong", 16, true))
-	lead(%Lead, o.face, o.icon, o.style == &"RichOption")
+	lead(%Lead, o.face, o.icon, o.style == &"RichOption", o.avatar)
+	# Without a picture the words keep their distance from the frame. Only the plain row needs help.
+	var gap := get_node_or_null(^"%Gap") as Control
+	if gap: gap.visible = not (%Lead as Control).visible
 	toggle_mode = false
 	return self
 
 ## A thumbnail of a card, or an icon.
-static func lead(into: PanelContainer, face: CardFace, icon_name: String, large := false) -> void:
-	into.visible = face != null or icon_name != ""
+static func lead(into: PanelContainer, face: CardFace, icon_name: String, large := false, avatar := "") -> void:
+	into.visible = face != null or icon_name != "" or avatar != ""
 	if face:
 		into.add_child(CardPicture.new(face).crop(into.custom_minimum_size))
-		var rim := Panel.new()
-		rim.theme_type_variation = &"RimThumb"
-		rim.mouse_filter = MOUSE_FILTER_IGNORE
-		into.add_child(rim)
+		_rim(into)
+	elif avatar:
+		var picture := ArtPicture.new().portrait(avatar)
+		picture.radius = 4.0
+		into.add_child(picture)
+		_rim(into)
 	elif icon_name:
 		into.theme_type_variation = &"PlainBox" if large else &"GlyphBox"
 		var icon := UiIcon.new(icon_name, 21 if large else 17, UiKit.color(&"gold"))
 		icon.size_flags_horizontal = SIZE_SHRINK_CENTER
 		into.add_child(icon)
+
+static func _rim(into: Control) -> void:
+	var rim := Panel.new()
+	rim.theme_type_variation = &"RimThumb"
+	rim.mouse_filter = MOUSE_FILTER_IGNORE
+	into.add_child(rim)
 
 ## `order` counts from 1. 0 means not chosen.
 func mark(order: int, numbered: bool) -> void:

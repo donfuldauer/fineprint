@@ -20845,3 +20845,17 @@ the list, else the usual face of that computer player, else any free one.
 built-in ones were gone, and opponents with imported decks had no face.
 **Alternatives:** Showing the painted stand-in of an imported card as a portrait (it has no face, and a
 circle cuts it badly).
+
+## Lumen — room around words, and one line for a price
+
+**Decision:** Every button, chip, dropdown and segment keeps clear space between its outline and
+its words: about a third more at the sides than before, and the arrow of a dropdown stands inside
+the outline. The slanted ends of a button count as outline. Both clients use matching amounts.
+**Decision:** The symbols of one price never break over two lines.
+**Decision:** Where a player stands in a list beside cards, the row shows the player's portrait.
+**Decision:** The deck builder shows "Reset filters" only while a filter is on, and the card count
+at the end of the last filter row.
+**Decision:** Entries of the stack and the emotes no longer overlap.
+**Rationale:** An audit of every screen at desktop and phone sizes found words touching the
+outlines, and lists in which a player's row was the only one without a picture.
+**Alternatives:** Smaller words in the same buttons (harder to read on a laptop).

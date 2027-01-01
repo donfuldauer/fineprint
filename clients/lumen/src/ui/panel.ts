@@ -7,7 +7,7 @@
 import type { Answer, Integer, PendingChoice, Target } from "@fineprint/wasm";
 import type { CardFace, Halo } from "../contracts";
 import type { Decision, DecisionContext, Pick } from "./contract";
-import { attrs, button, byKeyboard, el, iconButton, picture, rich, sounds, type Child } from "./dom";
+import { artwork, attrs, button, byKeyboard, el, iconButton, picture, rich, sounds, type Child } from "./dom";
 import { icon } from "./icons";
 import { verdictText } from "./reasons";
 
@@ -213,10 +213,16 @@ export class Panel implements Decision {
     node.addEventListener("focus", on);
     node.addEventListener("blur", off);
   }
+  /** The picture of a card, or the portrait of a player. */
+  thumb(key: string | undefined, face?: CardFace | null) {
+    if (face) return el("span", "thumb", picture(this.ctx.portrait, face, 90));
+    const url = key?.startsWith("PLAYER") && this.ctx.avatar?.(key);
+    return url ? el("span", "thumb", artwork(url, "avatar")) : null;
+  }
   /** A row for docked lists. */
   row(o: OptionSpec) {
     const face = o.face === undefined && o.key ? this.ctx.face(o.key) : o.face;
-    const lead = face ? el("span", "thumb", picture(this.ctx.portrait, face, 90)) : o.icon ? el("span", "thumb glyph", o.icon) : null;
+    const lead = this.thumb(o.key, face) ?? (o.icon ? el("span", "thumb glyph", o.icon) : null);
     const b = button("lx-option", o.press, lead,
       el("span", "text", el("b", "", o.node ?? o.label), o.sub && el("small", "", o.sub)), o.end && el("span", "end", o.end), el("i", "mark"));
     if (!o.instant) b.setAttribute("aria-pressed", "false");

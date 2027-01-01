@@ -19,7 +19,7 @@ func _build() -> void:
 		var least: int = payload.recipients[i][1]
 		var share := preload("res://ui/decisions/share_row.tscn").instantiate() as ShareRow
 		box.add_child(share)
-		share.fill(named[_keys[i]], face_of(_keys[i]), least)
+		share.fill(named[_keys[i]], face_of(_keys[i]), least, avatar_of(_keys[i]))
 		var s := share.get_node(^"%Stepper") as Stepper
 		s.setup(named[_keys[i]], least, _total, _total if _keys.size() == 1 else least)
 		s.changed.connect(func(_v: Variant) -> void: refresh())

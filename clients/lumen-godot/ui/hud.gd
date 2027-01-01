@@ -180,7 +180,7 @@ func _fit() -> void:
 	if not phone:
 		for i in 4:
 			var a := deg_to_rad(-112.0 + i * 32.0)
-			_wedge(i, 80.0, Vector2(cos(a), sin(a)) * 134.4)
+			_wedge(i, 80.0, Vector2(cos(a), sin(a)) * 163.2)
 	else: for i in 4: _wedge(i, 70.4, Vector2(i * 75.2 + 12.8, -153.6))
 
 func _wedge(i: int, width: float, at: Vector2) -> void:

@@ -45,9 +45,9 @@ texture = SubResource("GradientTexture2D_llaf7")
 [sub_resource type="StyleBox" id="StyleBox_75air"]
 resource_local_to_scene = false
 resource_name = ""
-content_margin_left = 18.0
+content_margin_left = 25.0
 content_margin_top = 6.0
-content_margin_right = 18.0
+content_margin_right = 25.0
 content_margin_bottom = 6.0
 script = ExtResource("7_qx2h7")
 shape = 1
@@ -106,9 +106,9 @@ texture = SubResource("GradientTexture2D_mrka3")
 [sub_resource type="StyleBox" id="StyleBox_twr70"]
 resource_local_to_scene = false
 resource_name = ""
-content_margin_left = 18.0
+content_margin_left = 25.0
 content_margin_top = 6.0
-content_margin_right = 18.0
+content_margin_right = 25.0
 content_margin_bottom = 6.0
 script = ExtResource("7_qx2h7")
 shape = 1
@@ -144,9 +144,9 @@ texture = SubResource("GradientTexture2D_oood7")
 [sub_resource type="StyleBox" id="StyleBox_koi0u"]
 resource_local_to_scene = false
 resource_name = ""
-content_margin_left = 18.0
+content_margin_left = 25.0
 content_margin_top = 6.0
-content_margin_right = 18.0
+content_margin_right = 25.0
 content_margin_bottom = 6.0
 script = ExtResource("7_qx2h7")
 shape = 1
@@ -182,9 +182,9 @@ texture = SubResource("GradientTexture2D_402gk")
 [sub_resource type="StyleBox" id="StyleBox_ssrme"]
 resource_local_to_scene = false
 resource_name = ""
-content_margin_left = 18.0
+content_margin_left = 25.0
 content_margin_top = 6.0
-content_margin_right = 18.0
+content_margin_right = 25.0
 content_margin_bottom = 6.0
 script = ExtResource("7_qx2h7")
 shape = 1
@@ -220,9 +220,9 @@ texture = SubResource("GradientTexture2D_ugiue")
 [sub_resource type="StyleBox" id="StyleBox_bmnn3"]
 resource_local_to_scene = false
 resource_name = ""
-content_margin_left = 18.0
+content_margin_left = 25.0
 content_margin_top = 6.0
-content_margin_right = 18.0
+content_margin_right = 25.0
 content_margin_bottom = 6.0
 script = ExtResource("7_qx2h7")
 shape = 1
@@ -362,9 +362,9 @@ layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_8o8pe")])
 [sub_resource type="StyleBox" id="StyleBox_tpxi8"]
 resource_local_to_scene = false
 resource_name = ""
-content_margin_left = 4.0
+content_margin_left = 12.0
 content_margin_top = 4.0
-content_margin_right = 4.0
+content_margin_right = 12.0
 content_margin_bottom = 4.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(99, 99, 99, 99)
@@ -384,9 +384,9 @@ layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_2csrx"), SubResour
 [sub_resource type="StyleBox" id="StyleBox_hlkvg"]
 resource_local_to_scene = false
 resource_name = ""
-content_margin_left = 4.0
+content_margin_left = 12.0
 content_margin_top = 4.0
-content_margin_right = 4.0
+content_margin_right = 12.0
 content_margin_bottom = 4.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(99, 99, 99, 99)
@@ -395,9 +395,9 @@ layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_yma3t"), SubResour
 [sub_resource type="StyleBox" id="StyleBox_cqqo0"]
 resource_local_to_scene = false
 resource_name = ""
-content_margin_left = 4.0
+content_margin_left = 12.0
 content_margin_top = 4.0
-content_margin_right = 4.0
+content_margin_right = 12.0
 content_margin_bottom = 4.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(99, 99, 99, 99)
@@ -406,9 +406,9 @@ layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_h0ss8")])
 [sub_resource type="StyleBox" id="StyleBox_dyq1x"]
 resource_local_to_scene = false
 resource_name = ""
-content_margin_left = 4.0
+content_margin_left = 12.0
 content_margin_top = 4.0
-content_margin_right = 4.0
+content_margin_right = 12.0
 content_margin_bottom = 4.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(99, 99, 99, 99)
@@ -417,9 +417,9 @@ layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_gbtna"), SubResour
 [sub_resource type="StyleBox" id="StyleBox_jxs48"]
 resource_local_to_scene = false
 resource_name = ""
-content_margin_left = 4.0
+content_margin_left = 12.0
 content_margin_top = 4.0
-content_margin_right = 4.0
+content_margin_right = 12.0
 content_margin_bottom = 4.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(99, 99, 99, 99)
@@ -657,9 +657,9 @@ texture = SubResource("GradientTexture2D_ix8nm")
 [sub_resource type="StyleBox" id="StyleBox_3flmr"]
 resource_local_to_scene = false
 resource_name = ""
-content_margin_left = 18.0
+content_margin_left = 25.0
 content_margin_top = 6.0
-content_margin_right = 18.0
+content_margin_right = 25.0
 content_margin_bottom = 6.0
 script = ExtResource("7_qx2h7")
 shape = 1
@@ -695,9 +695,9 @@ texture = SubResource("GradientTexture2D_cnard")
 [sub_resource type="StyleBox" id="StyleBox_mxpo2"]
 resource_local_to_scene = false
 resource_name = ""
-content_margin_left = 18.0
+content_margin_left = 25.0
 content_margin_top = 6.0
-content_margin_right = 18.0
+content_margin_right = 25.0
 content_margin_bottom = 6.0
 script = ExtResource("7_qx2h7")
 shape = 1
@@ -733,9 +733,9 @@ texture = SubResource("GradientTexture2D_xc3nl")
 [sub_resource type="StyleBox" id="StyleBox_5wibb"]
 resource_local_to_scene = false
 resource_name = ""
-content_margin_left = 18.0
+content_margin_left = 25.0
 content_margin_top = 6.0
-content_margin_right = 18.0
+content_margin_right = 25.0
 content_margin_bottom = 6.0
 script = ExtResource("7_qx2h7")
 shape = 1
@@ -2801,23 +2801,23 @@ texture = SubResource("GradientTexture2D_dxf83")
 [sub_resource type="StyleBox" id="StyleBox_pcld6"]
 resource_local_to_scene = false
 resource_name = ""
-content_margin_left = 9.0
-content_margin_top = 9.0
-content_margin_right = 11.0
-content_margin_bottom = 9.0
+content_margin_left = 14.0
+content_margin_top = 12.0
+content_margin_right = 14.0
+content_margin_bottom = 12.0
 script = ExtResource("7_qx2h7")
 layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_ngmpq"), SubResource("Resource_jm3pr"), SubResource("Resource_g0lyu")])
 
 [sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_5op5w"]
-content_margin_left = 12.0
+content_margin_left = 15.0
 content_margin_top = 3.0
-content_margin_right = 12.0
+content_margin_right = 15.0
 content_margin_bottom = 3.0
 
 [sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_tr711"]
-content_margin_left = 12.0
+content_margin_left = 15.0
 content_margin_top = 3.0
-content_margin_right = 12.0
+content_margin_right = 15.0
 content_margin_bottom = 3.0
 
 [sub_resource type="Resource" id="Resource_6k2uj"]
@@ -2842,18 +2842,18 @@ texture = SubResource("GradientTexture2D_48mvt")
 [sub_resource type="StyleBox" id="StyleBox_oqh4y"]
 resource_local_to_scene = false
 resource_name = ""
-content_margin_left = 12.0
+content_margin_left = 15.0
 content_margin_top = 3.0
-content_margin_right = 12.0
+content_margin_right = 15.0
 content_margin_bottom = 3.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(99, 99, 99, 99)
 layers = Array[ExtResource("6_6eqeh")]([SubResource("Resource_6k2uj"), SubResource("Resource_ygqmj")])
 
 [sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_b24j3"]
-content_margin_left = 12.0
+content_margin_left = 15.0
 content_margin_top = 3.0
-content_margin_right = 12.0
+content_margin_right = 15.0
 content_margin_bottom = 3.0
 
 [sub_resource type="Resource" id="Resource_7etbe"]
@@ -2893,9 +2893,9 @@ texture = SubResource("GradientTexture2D_ys8cm")
 [sub_resource type="StyleBox" id="StyleBox_g8hys"]
 resource_local_to_scene = false
 resource_name = ""
-content_margin_left = 12.0
+content_margin_left = 15.0
 content_margin_top = 3.0
-content_margin_right = 12.0
+content_margin_right = 15.0
 content_margin_bottom = 3.0
 script = ExtResource("7_qx2h7")
 radii = Vector4(99, 99, 99, 99)
@@ -4533,6 +4533,7 @@ Number/base_type = &"Label"
 Number/colors/font_color = Color(1, 0.9411765, 0.8039216, 1)
 Number/font_sizes/font_size = 20
 Number/fonts/font = ExtResource("3_0xrcv")
+OptionButton/constants/arrow_margin = 16
 OptionRow/base_type = &"Button"
 OptionRow/colors/font_color = Color(0.9529412, 0.9254902, 0.8745098, 1)
 OptionRow/colors/font_disabled_color = Color(0.9529412, 0.9254902, 0.8745098, 0.45)

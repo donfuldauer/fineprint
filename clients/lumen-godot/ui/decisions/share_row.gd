@@ -5,12 +5,12 @@ class_name ShareRow
 extends PanelContainer
 ## One recipient of a divided value.
 
-func fill(label: String, face: CardFace, least: int) -> ShareRow:
+func fill(label: String, face: CardFace, least: int, avatar := "") -> ShareRow:
 	(%Name as Label).text = label
 	(%Least as Label).text = "At least %d" % least
 	(%Least as Label).visible = least > 0
 	tree_entered.connect(_shrink)
-	OptionRow.lead(%Lead, face, "" if face else "person")
+	OptionRow.lead(%Lead, face, "" if face else "person", false, avatar)
 	return self
 
 func _shrink() -> void:
