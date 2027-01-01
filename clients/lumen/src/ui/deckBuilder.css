@@ -214,7 +214,12 @@ dialog.lx-builder { padding: max(var(--edge), env(safe-area-inset-top)) max(var(
 .lx-side .db-foot .lx-primary { white-space: nowrap; padding-inline: 2.4rem !important; }
 .lx-side .db-foot .actions { gap: .9rem; }
 
-@media (max-width: 80rem) { .db-top { flex-wrap: wrap; } .db-top .gap { display: none; } .db-top .db-save { margin-left: auto; } }
+@media (max-width: 80rem) {
+  /* The name gives way first, so that "Discard changes" finds room and the page below stays where it is. */
+  .db-top { flex-wrap: wrap; } .db-top .gap { display: none; } .db-top .db-save { margin-left: auto; } .db-top .title { flex: 1 1 9rem; max-width: 22rem; }
+  .lx .db-top .lx-button { padding-inline: 1.3rem; }
+  .db-order select { flex-basis: 100%; } .db-order .chip { flex: 1 1 auto; }
+}
 @media (max-width: 64rem) { .db-search { flex-wrap: wrap; } .db-search .lx-input { flex-basis: 60%; } }
 @media (max-width: 46rem) {
   .lx-builder .db-shell { height: auto; min-height: 100%; }
