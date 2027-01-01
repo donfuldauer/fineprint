@@ -514,6 +514,18 @@ impl DelayedTriggers {
         self.entries.remove(&id);
     }
 
+    /// Removes the one-shot delayed triggers that wait for an event of `kind`; true iff any was
+    /// registered.
+    pub(crate) fn cancel_waiting_for(&mut self, kind: fineprint_dsl::ability::EventKind) -> bool {
+        let before = self.entries.len();
+        self.entries.retain(|_, d| {
+            let waits = matches!(&d.ability.trigger,
+                fineprint_dsl::ability::Trigger::Event(event) if event.kind == kind);
+            !(d.one_shot && waits)
+        });
+        self.entries.len() != before
+    }
+
     /// Whether the delayed trigger with this raw number is registered.
     pub(crate) fn holds(&self, id: u64) -> bool {
         self.entries.contains_key(&id)

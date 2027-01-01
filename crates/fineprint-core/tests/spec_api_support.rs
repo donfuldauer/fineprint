@@ -174,6 +174,8 @@ pub const HAND_SIZE: u32 = 3;
 
 pub fn deck(list: &[(&str, u32)]) -> DeckSubmission {
     DeckSubmission {
+        leader_colors: Default::default(),
+        card_colors: Default::default(),
         sticker_sheets: Vec::new(),
         command_zone: Vec::new(),
         main: list

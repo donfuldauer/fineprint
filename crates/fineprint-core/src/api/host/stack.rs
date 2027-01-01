@@ -32,6 +32,29 @@ pub(super) struct StormSnapshot {
 
 crate::rename::rename_ids!(StormSnapshot { entry, target_controllers, proposal, card, memory, announced, sneak } keep { slots, public, back, mode, awaken });
 
+impl StormSnapshot {
+    pub(super) fn encode(&self, out: &mut Vec<u8>) {
+        use fineprint_base::encode::CanonicalEncode;
+        self.card.encode_canonical(out);
+        self.entry.controller.encode_canonical(out);
+        self.back.encode_canonical(out);
+        self.mode.encode_canonical(out);
+        self.awaken.encode_canonical(out);
+        self.proposal.modes.encode_canonical(out);
+        self.proposal.costs.x.encode_canonical(out);
+        self.proposal.costs.alternative.encode_canonical(out);
+        self.proposal.costs.additional.encode_canonical(out);
+        fineprint_base::encode::put_len(out, self.proposal.targets.len());
+        for targets in &self.proposal.targets {
+            targets.encode_canonical(out);
+        }
+        for (target, amount) in self.proposal.division.iter().flatten() {
+            target.encode_canonical(out);
+            amount.encode_canonical(out);
+        }
+    }
+}
+
 /// Whether `v`, an encoded effect, has an instruction that copies the source of the ability, if
 /// that is meant (`own`), or an object bound to one of `vars`.
 fn has_copy_of(v: &serde_json::Value, own: bool, vars: &[&str]) -> bool {
@@ -113,6 +136,11 @@ impl World {
         if !self.has_copy_trigger(id) && !self.copied_later(id) {
             return None;
         }
+        self.spell_snapshot(id)
+    }
+
+    /// Everything that a copy of the spell `id` on the stack would need.
+    pub(super) fn spell_snapshot(&self, id: ObjectId) -> Option<StormSnapshot> {
         let record = self.zones.object(id)?;
         let public = self.public_spell_definition(id).ok()?;
         let whole = public.is_none();
@@ -420,7 +448,18 @@ impl CopyState for World {
                     _ => None,
                 })
                 .collect();
-            if let Err(err) = self.targeted_all(controller, id, new, players, old.is_empty()) {
+            // CR 115.7a, 707.10. A copy starts with the targets of the original, which nobody chooses.
+            let changed = !old.is_empty();
+            let told = self
+                .targeted_all(controller, id, new, players, !changed)
+                .and_then(|()| {
+                    if changed {
+                        self.targets_chosen(controller, id, true)
+                    } else {
+                        Ok(())
+                    }
+                });
+            if let Err(err) = told {
                 self.play.error = Some(err);
             }
         }
@@ -482,6 +521,84 @@ fn changed_face(
 }
 
 impl World {
+    /// CR 400.7. Keeps `spell`, whose card is the object `id` in exile now, until it comes back.
+    pub(super) fn delay_spell(&mut self, id: ObjectId, spell: StormSnapshot) {
+        let mut all = std::mem::take(&mut self.play.delayed_spells);
+        all.retain(|id, _| (self.zones.object(*id)).is_some_and(|o| o.zone == ZoneId::Exile));
+        all.insert(id, spell);
+        self.play.delayed_spells = all;
+    }
+
+    /// CR 707.10. The exiled card `id` goes back onto the stack as the spell that it was, with the
+    /// modes, targets and values chosen for it then. It is not cast.
+    pub(super) fn put_back_spell(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        id: ObjectId,
+    ) -> Result<(), Interrupt> {
+        if (self.zones.object(id)).is_none_or(|o| o.zone != ZoneId::Exile) {
+            return Ok(());
+        }
+        let Some(spell) = self.play.delayed_spells.remove(&id) else {
+            return Ok(());
+        };
+        let p = spell.entry.controller;
+        // A face-down spell isn't its card, and its values can't be put on the card.
+        if spell.public.is_some() || !self.game.turn_order().contains(&p) {
+            return Ok(());
+        }
+        crate::effects::EffectHost::emit(
+            self,
+            choices,
+            EventBatch::from_events(vec![GameEvent::ZoneChange {
+                object: id,
+                request: MoveRequest {
+                    controller: Some(p),
+                    ..MoveRequest::new(ZoneKind::Stack)
+                },
+                cause: ZoneChangeCause::Other,
+            }]),
+        )?;
+        let new = (self.zones.object_of_card(spell.card))
+            .filter(|new| (self.zones.object(*new)).is_some_and(|o| o.zone == ZoneId::Stack));
+        let Some(new) = new else {
+            return Ok(());
+        };
+        if spell.back {
+            self.play.back_faces.insert(new);
+        }
+        if let Some(mode) = &spell.mode {
+            self.cost_layer(new, p, mode)?;
+        }
+        if let Some(memory) = spell.memory {
+            let kept = self.memories.get_mut_or_default(new);
+            *kept = memory;
+            kept.set_copied();
+        }
+        if let Some(awaken) = spell.awaken {
+            self.play.awaken.insert(new, awaken);
+        }
+        if let Some(sneak) = spell.sneak {
+            self.play.sneak.insert(new, sneak);
+        }
+        if let Some(announced) = spell.announced {
+            self.play.announced.insert(new, announced);
+        }
+        let mut entry = spell.entry;
+        entry.id = new;
+        entry.source = Some(new);
+        entry.targets.clear();
+        self.play.stack.push(entry);
+        self.play.slots.insert(new, spell.slots);
+        if !spell.target_controllers.is_empty() {
+            (self.play.target_controllers).insert(new, spell.target_controllers);
+        }
+        let targets = spell.proposal.targets.clone();
+        self.play.proposals.insert(new, spell.proposal);
+        self.retarget(new, &targets);
+        self.refresh_statics(&[new])
+    }
+
     fn create_stack_copy(
         &mut self,
         original: ObjectId,
@@ -1120,6 +1237,97 @@ impl World {
                 self.castable(&req, face).then(|| (face.name.clone(), req))
             })
             .collect()
+    }
+
+    fn face_down_request(caster: PlayerId, object: ObjectId) -> CastRequest {
+        CastRequest {
+            caster,
+            object,
+            kind: CastKind::Spell {
+                face_index: 0,
+                cast_mode: "MORPH".into(),
+            },
+        }
+    }
+
+    /// The cards among `ids` that `caster` can cast face down without paying (CR 708.4).
+    pub(super) fn face_down_options(
+        &self,
+        caster: PlayerId,
+        mut ids: Vec<ObjectId>,
+    ) -> Result<Vec<ObjectId>, Interrupt> {
+        let mut probe = self.clone();
+        probe.play.rules = self.live_rules()?;
+        ids.retain(|&id| {
+            let Some(record) = probe.zones.object(id) else {
+                return false;
+            };
+            let zone = super::environment::zone(record.zone.kind());
+            probe.play.nested_cost = Some((id, vec![]));
+            let req = Self::face_down_request(caster, id);
+            !matches!(zone, Zone::Stack | Zone::Battlefield)
+                && probe.may_cast_as(&probe.play.rules, caster, zone, id, (0, "MORPH"))
+                && (probe.face_at(id, 0)).is_some_and(|face| probe.castable(&req, face))
+        });
+        Ok(ids)
+    }
+
+    /// Casts `object` face down without paying. The permanent that a `masked` spell becomes is
+    /// turned face up by [`World::unmask`].
+    pub(super) fn cast_face_down(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        caster: PlayerId,
+        object: ObjectId,
+        masked: bool,
+    ) -> Result<(), Interrupt> {
+        let card = self.zones.object(object).map(|o| o.card);
+        self.play.rules = self.live_rules()?;
+        let req = Self::face_down_request(caster, object);
+        self.with_cast_cost(object, Some(vec![]), None, |world| {
+            world.cast_with_timing(&req, choices, true)
+        })?;
+        if masked
+            && let Some(spell) = card.and_then(|card| self.zones.object_of_card(card))
+            && let Some((profile, _)) = self.play.cost_layers.get_mut(&spell)
+        {
+            *profile = super::resolve::MASKED.into();
+        }
+        Ok(())
+    }
+
+    /// CR 305.2, 608.2g. `player` plays `object` as an instruction resolves, as a land or as a
+    /// spell for its costs. `false` if no face of it can be played.
+    pub(super) fn play_from_effect(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        object: ObjectId,
+        source: Option<ObjectId>,
+    ) -> Result<bool, Interrupt> {
+        self.play.rules = self.live_rules()?;
+        let mut probe = self.clone();
+        probe.play.nested_cost = None;
+        probe.play.spending = Some((object, None));
+        let mut options = probe.nested_options(player, object, FRONT_OR_CHOSEN);
+        options.extend(probe.nested_land(player, object));
+        let chosen = Self::select_cast(choices, player, source, &options, false, true)?;
+        let Some(req) = chosen else {
+            return Ok(false);
+        };
+        if let CastKind::Spell {
+            face_index,
+            cast_mode,
+        } = &req.kind
+            && cast_mode == PLAY_LAND
+        {
+            self.play_land(choices, player, object, *face_index)?;
+        } else {
+            self.with_cast_cost(object, None, None, |world| {
+                world.cast_with_timing(req, choices, true)
+            })?;
+        }
+        Ok(true)
     }
 
     /// CR 701.57a. The faces of `object` that `caster` can cast without paying the mana cost, as a
@@ -1875,8 +2083,23 @@ impl World {
         };
         let mut found: Vec<(ZoneKind, CardDefinitionDSL)> = (originals.iter())
             .filter_map(|&id| {
-                let o = self.zones.object(id)?;
-                Some((o.zone.kind(), self.defs.get(&o.card)?.clone()))
+                let (zone, card) = match self.zones.object(id) {
+                    Some(o) => (Some(o.zone.kind()), o.card),
+                    None => (None, self.lki.get(id)?.card()),
+                };
+                let def = self.defs.get(&card)?.clone();
+                // A token isn't a card, and has no characteristics off the battlefield.
+                let token = matches!(
+                    def.layout,
+                    fineprint_dsl::card::LayoutBehavior::Token
+                        | fineprint_dsl::card::LayoutBehavior::DfcToken
+                );
+                let zone = match zone {
+                    // A copy of the card of a permanent, there or gone, is made in exile.
+                    None | Some(ZoneKind::Battlefield) if !token => ZoneKind::Exile,
+                    zone => zone?,
+                };
+                Some((zone, def))
             })
             .collect();
         if let Some(named) = named {

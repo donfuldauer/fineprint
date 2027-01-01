@@ -1102,6 +1102,7 @@ pub(super) fn apply_effect(
         // CR 612.1, 612.2, 613.1c: rewrite the words of the object's own text, written back only
         // if a word changed; abilities are never touched (CR 612.3).
         LayerModification::SetName(name) => c.names = BTreeSet::from([name.clone()]),
+        LayerModification::AddNames(names) => c.names.extend(names.iter().cloned()),
         LayerModification::InsertNameSticker { after, words } => {
             // CR 123.6b–c. A nameless object gains a name. Recompute
             // from the current name, without modifying copiable values.

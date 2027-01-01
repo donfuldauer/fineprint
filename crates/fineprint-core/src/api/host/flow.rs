@@ -239,6 +239,15 @@ fn err(e: impl std::fmt::Debug) -> ChoiceError {
 }
 
 /// Part of a definition can't be carried out.
+/// CR 601.2a, 707.12. Whether `action` casts a card or a copy of a card.
+fn casts_card(action: &Instruction) -> bool {
+    match action {
+        Instruction::CastFrom { .. } => true,
+        Instruction::NativeEffect(n) => n.id == "native.copy.cast_copy_of_card",
+        _ => false,
+    }
+}
+
 fn undone(e: impl std::fmt::Debug) -> ChoiceError {
     crate::choice::DefinitionError::new(format!("flow: {e:?}")).into()
 }
@@ -380,6 +389,11 @@ impl World {
     pub(super) fn expire_mana_benefit(&mut self, id: EffectId, payer: PlayerId, at: ExpiryHook) {
         let expiry = &mut self.play.hooks.flow.expiry;
         expiry.insert(id, (at, EvalContext::new(payer)));
+    }
+
+    /// The effect `id` ends at `at`, read with `ctx`.
+    pub(super) fn expire_in_context(&mut self, id: EffectId, at: ExpiryHook, ctx: EvalContext) {
+        self.play.hooks.flow.expiry.insert(id, (at, ctx));
     }
 
     // CR 611.2a–b. Remember the resolving context, including its controller and targets.
@@ -845,7 +859,55 @@ impl World {
 
 /// The variable that stands for `player` in the condition of an ability that an effect gave.
 pub(super) fn granter_variable(player: PlayerId) -> String {
-    format!("$granter_{}", player.get())
+    crate::interp::fixed_player_variable(player)
+}
+
+/// CR 608.2h. Puts the player that a variable of `ctx` names in its place in `given`, an ability
+/// that an effect gives. A variable that the ability binds itself stays.
+fn fix_players(given: &mut serde_json::Value, ctx: &EvalContext) {
+    use crate::interp::Referent;
+    use serde_json::Value;
+    fn reads(v: &Value) -> bool {
+        v.get("ref").is_some_and(|r| r == "BOUND")
+    }
+    // The strings of `v` beside the references to variables: the names it binds are among them.
+    fn words(v: &Value, out: &mut std::collections::BTreeSet<String>) {
+        match v {
+            Value::String(s) => {
+                out.insert(s.clone());
+            }
+            Value::Array(list) => list.iter().for_each(|x| words(x, out)),
+            Value::Object(map) => {
+                for (key, x) in map {
+                    out.insert(key.clone());
+                    if key != "var" || !reads(v) {
+                        words(x, out);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    fn put(v: &mut Value, ctx: &EvalContext, own: &std::collections::BTreeSet<String>) {
+        let read = reads(v);
+        match v {
+            Value::Array(list) => list.iter_mut().for_each(|x| put(x, ctx, own)),
+            Value::Object(map) => {
+                if read
+                    && let Some(Value::String(var)) = map.get_mut("var")
+                    && !own.contains(var)
+                    && let Some([Referent::Player(p)]) = ctx.bindings.get(var).map(Vec::as_slice)
+                {
+                    *var = granter_variable(*p);
+                }
+                map.values_mut().for_each(|x| put(x, ctx, own));
+            }
+            _ => {}
+        }
+    }
+    let mut own = std::collections::BTreeSet::new();
+    words(given, &mut own);
+    put(given, ctx, &own);
 }
 
 /// Puts `player` in the place of the activators `GRANTER` of the activated ability `given`.
@@ -1052,7 +1114,7 @@ impl FlowHost for World {
         let expected = match action {
             Instruction::Draw { .. } => return Some(self.drawn_since(mark)),
             // CR 601.2a, 601.2i. The spells that were cast and are still on the stack.
-            Instruction::CastFrom { .. } => {
+            action if casts_card(action) => {
                 let batches = self.events.log().batches_since(mark);
                 let moves = batches.iter().flat_map(|b| &b.events);
                 let cast = moves.filter_map(|e| match e.outcome {
@@ -1551,6 +1613,7 @@ impl ContinuousHost for World {
         // CR 602.5. "Only you may activate this ability": the player is fixed now.
         if let Some(given) = modification.params.get_mut("ability") {
             fix_granter(given, ctx.controller);
+            fix_players(given, ctx);
         }
         for v in [&mut modification.power, &mut modification.toughness] {
             if let Some(PtValue::Expr(expr)) = v {

@@ -48,6 +48,10 @@ pub(crate) trait StaticFacts {
     fn command_casts(&self, player: PlayerId) -> i64;
     /// CR 903.4. The colors in the identity of the player's leaders, as a mask.
     fn leader_identity(&self, player: PlayerId) -> u8;
+    /// The names of the cards the match knows whose face fits `filter`.
+    fn card_names(&self, _filter: &PredicateAST) -> BTreeSet<String> {
+        BTreeSet::new()
+    }
     fn crime_this_turn(&self, player: PlayerId) -> bool;
     fn declared_attacker(&self, id: ObjectId) -> bool;
     fn starting_life(&self, player: PlayerId) -> i64;
@@ -470,6 +474,7 @@ fn supported(p: &PredicateAST) -> bool {
         | P::HasKeyword { .. }
         | P::HasManaSymbol { .. }
         | P::HasName { .. }
+        | P::HasNameIn { .. }
         | P::HasCardType { .. }
         | P::HasSubtype { .. }
         | P::HasSupertype { .. }
@@ -713,6 +718,7 @@ pub(crate) fn matches(
             let env = StaticEnv {
                 board,
                 values: None,
+                whole_library: false,
             };
             eval_predicate_object(&env, &eval, p, &subject) == Ok(true)
         }
@@ -896,6 +902,9 @@ pub(crate) fn poison_total(game: &GameState, opponents: impl Iterator<Item = Pla
 struct StaticEnv<'a> {
     board: &'a Board<'a>,
     values: Option<&'a CountValues>,
+    /// A size counts all cards of a library, and only the number shows. Everything else sees just
+    /// the card on top that everyone sees.
+    whole_library: bool,
 }
 
 impl StaticEnv<'_> {
@@ -938,6 +947,12 @@ impl InterpEnv for StaticEnv<'_> {
     }
     fn objects_in(&self, zone: Zone) -> Vec<ObjectId> {
         // CR 401.5. Of a library only the card that everyone sees.
+        if zone == Zone::Library && self.whole_library {
+            let players = self.board.game.turn_order().iter();
+            return players
+                .flat_map(|&p| self.board.zones.contents(ZoneId::Library(p)))
+                .collect();
+        }
         if zone == Zone::Library {
             let Some(facts) = self.board.starting else {
                 return vec![];
@@ -963,6 +978,10 @@ impl InterpEnv for StaticEnv<'_> {
     }
     fn object(&self, id: ObjectId) -> Option<ObjectView> {
         let record = self.board.zones.object(id)?;
+        let top = || {
+            let facts = self.board.starting;
+            facts.is_some_and(|facts| facts.revealed_top(record.owner) == Some(id))
+        };
         let zone = match record.zone.kind() {
             ZoneKind::Graveyard => Zone::Graveyard,
             ZoneKind::Exile if record.face_down => {
@@ -995,14 +1014,7 @@ impl InterpEnv for StaticEnv<'_> {
                 return Some(result);
             }
             ZoneKind::Exile => Zone::Exile,
-            ZoneKind::Library
-                if self
-                    .board
-                    .starting
-                    .is_some_and(|facts| facts.revealed_top(record.owner) == Some(id)) =>
-            {
-                Zone::Library
-            }
+            ZoneKind::Library if self.whole_library || top() => Zone::Library,
             ZoneKind::Battlefield if !self.board.permanents.get(id)?.status().phased_out => {
                 Zone::Battlefield
             }
@@ -1028,7 +1040,7 @@ impl InterpEnv for StaticEnv<'_> {
         result.toughness = number(&result.characteristics.toughness);
         result.counters = self.board.world.counters(id);
         populate(self.board, &mut result);
-        if zone == Zone::Library {
+        if zone == Zone::Library && top() {
             result.designations.insert(REVEALED_TOP.into());
         }
         if let Some((owner, partner)) = reciprocal(self.board, id)
@@ -1089,6 +1101,13 @@ impl InterpEnv for StaticEnv<'_> {
                 .starting
                 .map(|facts| facts.unspent_mana(player, kind.as_deref())),
             PlayerStat::CommandCasts => self.condition_fact(player, "controller.commandCasts"),
+            PlayerStat::Speed => {
+                let player = self.board.game.player(player)?;
+                Some(match player.designation("speed") {
+                    Some(crate::state::DesignationValue::Int(speed)) => *speed,
+                    _ => player.counter("speed"),
+                })
+            }
             _ => None,
         }
     }
@@ -1369,8 +1388,25 @@ fn expression(
         let zone = match f.zones.as_deref() {
             None | Some([Zone::Battlefield]) => Zone::Battlefield,
             Some([Zone::Graveyard]) => Zone::Graveyard,
+            // Only the number shows, as the power or toughness that it makes.
+            Some([Zone::Library]) => Zone::Library,
             _ => return Err(unsupported("STATIC count zone")),
         };
+        // CR 109.5, 303.4. The cards of the player who controls the attached object or the source.
+        // Control is settled in layer 2.
+        if zone == Zone::Graveyard
+            && f.count.is_none()
+            && f.ordering.is_none()
+            && let Some(PredicateAST::And(tests)) = f.predicate.as_deref()
+            && tests
+                .iter()
+                .all(|p| owned_by_controller_of(p) || supported(p))
+            && tests.iter().any(owned_by_controller_of)
+        {
+            return resolve_selector_words(s, text)
+                .map(Box::new)
+                .map_err(|e| unsupported(format!("STATIC count selector: {e}")));
+        }
         if zone == Zone::Battlefield
             && f.count.is_none()
             && f.ordering.is_none()
@@ -1445,6 +1481,12 @@ fn expression(
             selector: resolve(s)?,
         },
         V::Count(s) if count_owner(s, Zone::Hand).is_some_and(chosen_player_ref) => V::PlayerAttr {
+            reference: count_owner(s, Zone::Hand)
+                .cloned()
+                .unwrap_or(ReferenceAST::Controller),
+            attr: PlayerAttr::HandSize,
+        },
+        V::Count(s) if count_owner(s, Zone::Hand).is_some_and(controller_of) => V::PlayerAttr {
             reference: count_owner(s, Zone::Hand)
                 .cloned()
                 .unwrap_or(ReferenceAST::Controller),
@@ -1622,6 +1664,7 @@ fn expression(
                 | PlayerAttr::HandSize
                 | PlayerAttr::GraveyardSize
                 | PlayerAttr::UnspentMana(_)
+                | PlayerAttr::Speed
                 | PlayerAttr::Counters(_),
         } => expr.clone(),
         V::PlayerAttr {
@@ -1663,8 +1706,29 @@ fn count_owner(s: &ObjectSelectorAST, zone: Zone) -> Option<&ReferenceAST> {
         PredicateAST::OwnedBy {
             player: PlayerSelectorAST::Ref(owner),
         } => Some(owner),
+        PredicateAST::And(tests) => match tests.as_slice() {
+            [
+                PredicateAST::OwnedBy {
+                    player: PlayerSelectorAST::Ref(owner),
+                },
+                PredicateAST::IsCardOrToken,
+            ] => Some(owner),
+            _ => None,
+        },
         _ => None,
     }
+}
+
+/// The controller of the source or of what it is attached to.
+fn controller_of(reference: &ReferenceAST) -> bool {
+    matches!(reference, ReferenceAST::ControllerOf { of } if matches!(
+        of.as_ref(),
+        ReferenceAST::SelfRef | ReferenceAST::Equipped | ReferenceAST::Enchanted
+    ))
+}
+
+fn owned_by_controller_of(p: &PredicateAST) -> bool {
+    matches!(p, PredicateAST::OwnedBy { player: PlayerSelectorAST::Ref(r) } if controller_of(r))
 }
 
 fn pt_expression(
@@ -1754,6 +1818,7 @@ pub(crate) fn off_board_value(
         &StaticEnv {
             board: &board,
             values: Some(view.states),
+            whole_library: false,
         },
         &ctx,
         &expr,
@@ -1796,8 +1861,12 @@ fn pt(
     v: Option<&PtValue>,
 ) -> Result<i64, String> {
     let expr = pt_expression(v, text)?;
-    eval_value(&StaticEnv { board, values }, ctx, &expr)
-        .map_err(|e| unsupported(format!("STATIC P/T: {e}")))
+    let env = StaticEnv {
+        board,
+        values,
+        whole_library: true,
+    };
+    eval_value(&env, ctx, &expr).map_err(|e| unsupported(format!("STATIC P/T: {e}")))
 }
 
 fn words(m: &Modification, key: &str) -> Result<Option<BTreeSet<String>>, String> {
@@ -1904,6 +1973,10 @@ trait Known {
     }
     fn entry_choice(&self, _key: &str) -> Option<&crate::memory::ChoiceValue> {
         None
+    }
+    /// The names of the cards the match knows whose face fits `filter`.
+    fn card_names(&self, _filter: &PredicateAST) -> BTreeSet<String> {
+        BTreeSet::new()
     }
 
     /// The power or toughness `value`.
@@ -2092,6 +2165,7 @@ impl Known for Live<'_> {
         let env = StaticEnv {
             board: self.board,
             values: Some(values),
+            whole_library: false,
         };
         let filter = selector(filter, Zone::Graveyard, self.text)?;
         let ids = crate::interp::select_objects(&env, self.ctx, &filter)
@@ -2135,6 +2209,7 @@ impl Known for Live<'_> {
         let env = StaticEnv {
             board: self.board,
             values: Some(values),
+            whole_library: false,
         };
         let wrong = |e| unsupported(format!("STATIC activations: {e}"));
         let mut out = Vec::new();
@@ -2223,6 +2298,7 @@ impl Known for Live<'_> {
                 let env = StaticEnv {
                     board: self.board,
                     values: Some(values),
+                    whole_library: false,
                 };
                 let filter = resolve_selector_words(filter, self.text)
                     .map_err(|e| unsupported(format!("STATIC keywords: {e}")))?;
@@ -2248,6 +2324,7 @@ impl Known for Live<'_> {
         let env = StaticEnv {
             board: self.board,
             values: self.values,
+            whole_library: false,
         };
         // CR 400.7. A card that is exiled later is a newer object.
         let ids = self.board.starting?.linked_exiles(self.ctx.source?, link);
@@ -2268,6 +2345,7 @@ impl Known for Live<'_> {
         let env = StaticEnv {
             board: self.board,
             values: self.values,
+            whole_library: false,
         };
         crate::interp::select_objects(&env, self.ctx, filter)
             .map(|resolved| resolved.items.into_iter().collect())
@@ -2280,6 +2358,7 @@ impl Known for Live<'_> {
         let env = StaticEnv {
             board: self.board,
             values: self.values,
+            whole_library: false,
         };
         self.board
             .permanents
@@ -2288,6 +2367,9 @@ impl Known for Live<'_> {
             .filter_map(|id| env.object(id))
             .map(|o| Ok((o.id, for_affected(m, Some((&env, &o)))?)))
             .collect()
+    }
+    fn card_names(&self, filter: &PredicateAST) -> BTreeSet<String> {
+        (self.board.starting).map_or_else(BTreeSet::new, |host| host.card_names(filter))
     }
     fn entry_choice(&self, key: &str) -> Option<&crate::memory::ChoiceValue> {
         let source = self.ctx.source?;
@@ -2313,6 +2395,7 @@ impl Known for Live<'_> {
         let env = StaticEnv {
             board: self.board,
             values: self.values,
+            whole_library: false,
         };
         let named = crate::interp::resolve_players(&env, self.ctx, player).ok()?;
         named.items.first().copied()
@@ -3462,6 +3545,14 @@ fn compile_with(
             .filter(|name| !name.trim().is_empty())
             .map(|name| LayerModification::SetName(name.to_owned()))
             .ok_or_else(invalid),
+        // CR 201.2, 613.1c. The object has these names beside its own.
+        "ADD_CARD_NAMES" if only(&["filter"]) && m.power.is_none() && m.toughness.is_none() => m
+            .params
+            .get("filter")
+            .and_then(|v| serde_json::from_value::<PredicateAST>(v.clone()).ok())
+            .filter(fineprint_dsl::choice::of_types)
+            .map(|filter| LayerModification::AddNames(known.card_names(&filter)))
+            .ok_or_else(invalid),
         Modification::REPLACE_TEXT_WORD => {
             compile_text_effect(part).map_err(|e| unsupported(format!("STATIC: {e}")))
         }
@@ -3783,7 +3874,8 @@ fn exiled_card(p: &PredicateAST) -> bool {
         | P::HasSubtype { .. }
         | P::HasSupertype { .. }
         | P::HasColor { .. }
-        | P::HasName { .. } => true,
+        | P::HasName { .. }
+        | P::HasNameIn { .. } => true,
         P::OwnedBy { .. } => supported(p),
         _ => false,
     }
@@ -4197,7 +4289,12 @@ fn gate(a: &StaticAbilityAST) -> Option<&PredicateAST> {
     let later = a.effects.iter().all(|e| match e {
         StaticEffect::Char(c) if matches!(c.layer, Layer::L4 | Layer::L5) => early,
         // CR 613.1c. The same facts are settled before a name is set.
-        StaticEffect::Char(c) if c.layer == Layer::L3 && c.modification.op == "SET_NAME" => early,
+        StaticEffect::Char(c)
+            if c.layer == Layer::L3
+                && matches!(c.modification.op.as_str(), "SET_NAME" | "ADD_CARD_NAMES") =>
+        {
+            early
+        }
         StaticEffect::Char(c) => {
             matches!(c.layer, Layer::L6 | Layer::L7b | Layer::L7c | Layer::L7d)
         }
@@ -4306,6 +4403,7 @@ impl CountedTypes {
                 | PredicateAST::OwnedBy { .. }
                 | PredicateAST::IsToken
                 | PredicateAST::HasName { .. }
+                | PredicateAST::HasNameIn { .. }
                 | PredicateAST::SameAs {
                     reference: ReferenceAST::SelfRef,
                 } => supported(p),
@@ -4314,6 +4412,7 @@ impl CountedTypes {
             PredicateAST::IsToken
             | PredicateAST::IsPermanent
             | PredicateAST::HasName { .. }
+            | PredicateAST::HasNameIn { .. }
             | PredicateAST::Tapped
             | PredicateAST::Untapped
             | PredicateAST::SameAs {
@@ -4347,7 +4446,7 @@ impl CountedTypes {
             named(key).is_some_and(|l| types.iter().all(|t| l.contains(t.as_str())))
         };
         match m.op.as_str() {
-            "ADD_TYPES" | "SET_NAME" | "ADD_COLORS" | "SET_COLORS" => true,
+            "ADD_TYPES" | "SET_NAME" | "ADD_CARD_NAMES" | "ADD_COLORS" | "SET_COLORS" => true,
             "REMOVE_CARD_TYPES" => {
                 self.sub.is_empty()
                     && named("cardTypes")
@@ -5158,6 +5257,7 @@ fn install(
                     let env = StaticEnv {
                         board,
                         values: Some(values),
+                        whole_library: false,
                     };
                     let Some(subject) = env.object(source) else {
                         continue;

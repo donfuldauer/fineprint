@@ -56,6 +56,14 @@ pub(super) fn life_filters(event: EventKind, filters: &BTreeMap<String, Field>) 
     filters.iter().all(known)
 }
 
+/// Whether `op` exchanges text boxes, but not of the entrant itself or not alone.
+fn unsound_exchange(op: &ReplacementOp, own: bool) -> bool {
+    matches!(op, ReplacementOp::ModifyEvent { set }
+    if set.get(super::EXCHANGE_TEXT).is_some_and(|v| {
+        !own || set.len() != 1 || !matches!(v, Field::Predicate(_))
+    }))
+}
+
 /// Whether `change` halves damage, or raises it to the power of the object.
 fn measured_amount(change: Option<(&str, &Field)>) -> bool {
     matches!(change, Some(("half", Field::Name(v))) if v == "UP" || v == "DOWN")
@@ -170,6 +178,11 @@ fn unknown_filter<'a>(
             "player" => side(v),
             // The addition to a whole instruction doesn't look at the single draws.
             "exceptFirstDraw" => !extra && matches!(v, Field::Bool(_) | Field::Any),
+            // CR 702.29a. The card whose cycling ability causes the draw.
+            super::CYCLING_OF => {
+                matches!(v, Field::Predicate(_))
+                    && matches!(a.replace_with.as_slice(), [ReplacementOp::Instead { .. }])
+            }
             // It looks at the whole instruction, so nothing about a single draw goes with it.
             super::AT_LEAST => {
                 matches!(v, Field::Int(2..))
@@ -285,6 +298,10 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
     let filters = a.matcher.filters.as_ref().unwrap_or(&none);
     let event = a.matcher.event;
     let ops = a.replace_with.as_slice();
+    // World::saving_life (CR 614.1a, 614.6).
+    if super::saves_life(a).is_some() {
+        return None;
+    }
     let what = match event {
         // World::scry_instead, whole_mill and coins_added (CR 614.1a, 614.6).
         EventKind::Scry
@@ -504,6 +521,8 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
             }
             if !matches!(a.matcher.affected, EventSubject::Object(_)) {
                 Some("a player")
+            } else if ops.iter().any(|op| unsound_exchange(op, own)) {
+                Some("`exchangeText` that is no condition for another permanent, or more than it")
             } else if ops.iter().any(unsound) {
                 Some("an added type that is no word, or a base size that is not two numbers")
             } else if unknown {
@@ -552,8 +571,9 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
 }
 
 /// REQ-ING-008, CR 614.12. Why play never applies an entry replacement that `effects` give an object:
-/// a `standing` static ability gives only one about the receiving object itself and without filters,
-/// and so does a resolved effect, about the spell that it is given to.
+/// what a `standing` static ability gives about other objects is read like a printed ability of the
+/// permanent (`World::rules_for_entrant`). One about the receiving object itself has no filters, and
+/// a resolved effect gives only that, about the spell that it is given to.
 pub(in crate::api::host) fn unread_entry_grant(
     effects: &[StaticEffect],
     standing: bool,
@@ -580,6 +600,9 @@ pub(in crate::api::host) fn unread_entry_grant(
             );
             // `World::granted_entry_rules` reads those without filters.
             let filtered = a.matcher.filters.as_ref().is_some_and(|f| !f.is_empty());
+            if standing && !own && a.matcher.event == EventKind::Enters {
+                return unread(&a);
+            }
             (a.matcher.event == EventKind::Enters && (!own || standing && filtered)).then(|| {
                 format!(
                     "REPLACEMENT ability {}: a match doesn't apply an entry replacement that an \

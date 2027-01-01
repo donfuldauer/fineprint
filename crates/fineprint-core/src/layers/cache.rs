@@ -242,11 +242,15 @@ impl std::fmt::Debug for LayerChange {
 /// The number at which damage leaves the life total of a player, who has that much life now.
 type FloorRule<'a> = dyn Fn(fineprint_base::ids::PlayerId, i64) -> Option<i64> + 'a;
 
+/// What the life total of a player becomes instead of falling to 0 or less.
+type LifeInstead<'a> = dyn Fn(fineprint_base::ids::PlayerId) -> Option<i64> + 'a;
+
 /// Reuse the same layer result when a live event reads both controller and characteristics.
 pub(crate) struct CachedProvider<'a> {
     life_rule: Option<&'a dyn Fn(fineprint_base::ids::PlayerId, i64) -> bool>,
     loss_rule: Option<&'a dyn Fn(fineprint_base::ids::PlayerId, i64) -> i64>,
     floor_rule: Option<&'a FloorRule<'a>>,
+    life_instead: Option<&'a LifeInstead<'a>>,
     cache: RefCell<LayerCache>,
     effects: &'a ContinuousEffects,
     env: &'a dyn LayerEnvironment,
@@ -259,6 +263,7 @@ impl<'a> CachedProvider<'a> {
             life_rule: None,
             loss_rule: None,
             floor_rule: None,
+            life_instead: None,
             cache: RefCell::default(),
         }
     }
@@ -271,6 +276,10 @@ impl<'a> CachedProvider<'a> {
     }
     pub(crate) fn with_floor_rule(mut self, rule: &'a FloorRule<'a>) -> Self {
         self.floor_rule = Some(rule);
+        self
+    }
+    pub(crate) fn with_life_instead(mut self, rule: &'a LifeInstead<'a>) -> Self {
+        self.life_instead = Some(rule);
         self
     }
     pub(crate) fn with_loss_rule(
@@ -296,6 +305,9 @@ impl CharacteristicsProvider for CachedProvider<'_> {
     }
     fn damage_floor(&self, p: fineprint_base::ids::PlayerId, life: i64) -> Option<i64> {
         self.floor_rule.and_then(|f| f(p, life))
+    }
+    fn life_instead(&self, p: fineprint_base::ids::PlayerId) -> Option<i64> {
+        self.life_instead.and_then(|f| f(p))
     }
     fn characteristics(&self, id: ObjectId) -> Option<Characteristics> {
         Some(self.evaluated(id)?.characteristics)

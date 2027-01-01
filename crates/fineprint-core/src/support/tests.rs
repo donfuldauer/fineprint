@@ -95,6 +95,8 @@ fn passing_tests_control_tournament_admission() {
     f.deck.min_main = 1;
     f.card_policy = CardPolicy::tournament();
     let deck = DeckSubmission {
+        leader_colors: Default::default(),
+        card_colors: Default::default(),
         sticker_sheets: Vec::new(),
         command_zone: Vec::new(),
         main: vec![DeckEntry {
@@ -328,6 +330,8 @@ fn restored_session_needs_evidence() {
     format.starting_hand_size = 2;
     format.card_policy = CardPolicy::tournament();
     let deck = DeckSubmission {
+        leader_colors: Default::default(),
+        card_colors: Default::default(),
         sticker_sheets: Vec::new(),
         command_zone: Vec::new(),
         main: vec![DeckEntry {
@@ -896,6 +900,8 @@ fn unread_line_is_named() {
     f.banlist_ref = None;
     f.deck.min_main = 1;
     let deck = DeckSubmission {
+        leader_colors: Default::default(),
+        card_colors: Default::default(),
         sticker_sheets: Vec::new(),
         command_zone: Vec::new(),
         main: vec![DeckEntry {

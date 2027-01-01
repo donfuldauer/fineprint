@@ -1416,6 +1416,14 @@ fn eval_pred(
                 .as_ref()
                 .is_some_and(|cost| cost.symbols().contains(symbol))
         }),
+        PredicateAST::HasNameIn { names } => obj(&|s| {
+            s.characteristics.names.iter().any(|n| names.contains(n))
+                // Only a card in a graveyard can count as named something else.
+                || s.zone == Zone::Graveyard
+                    && ctx.source.is_some_and(|source| {
+                        names.iter().any(|n| env.counts_as_named(source, s.id, n))
+                    })
+        }),
         PredicateAST::HasName { value }
         | PredicateAST::HasCardType { value }
         | PredicateAST::HasSubtype { value }
@@ -1803,9 +1811,11 @@ pub fn eval_value(
         }
         ValueExpressionAST::PlayerAttr { reference, attr } => {
             let named = resolve_reference(env, ctx, reference)?;
-            // CR 800.4h. A number of the past is known of a player who has left, too.
+            // CR 800.4h. A number of the past is known of a player who has left, too, and so are the
+            // counters that the player had.
+            let known = matches!(attr, PlayerAttr::LifeAtTurnStart | PlayerAttr::Counters(_));
             let gone = named.ignored.into_iter().filter_map(|i| match i {
-                super::Ignored::Gone(r) if *attr == PlayerAttr::LifeAtTurnStart => Some(r),
+                super::Ignored::Gone(r) if known => Some(r),
                 _ => None,
             });
             let players: Vec<PlayerId> = (named.items.into_iter().chain(gone))
@@ -3043,6 +3053,7 @@ pub(crate) fn object_attr(env: &dyn InterpEnv, view: &ObjectView, attr: &ObjectA
                 .filter(|o| o.characteristics.subtypes.contains(kind))
                 .count(),
         ),
+        ObjectAttr::IsType(kind) => i64::from(view.characteristics.card_types.contains(kind)),
         ObjectAttr::KeywordSum(id) => {
             let numbers = view
                 .characteristics

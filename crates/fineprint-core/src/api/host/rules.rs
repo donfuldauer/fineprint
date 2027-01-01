@@ -13,6 +13,45 @@ use crate::interp::InterpEnv;
 use crate::keywords::PaymentMethod;
 use crate::layers::RuleSet;
 use fineprint_dsl::ability::{RuleKind, RuleModification};
+use fineprint_dsl::vocab::COLOR_WORDS;
+use std::collections::BTreeSet;
+
+/// What a permanent has changed that turns every color word into the one chosen for it.
+#[derive(Clone, Debug)]
+pub(in crate::api) struct ColorWords {
+    to: String,
+    /// The permanents and spells that have the change.
+    covered: BTreeSet<ObjectId>,
+    effects: Vec<fineprint_base::ids::EffectId>,
+}
+
+crate::rename::rename_ids!(ColorWords { covered } keep { to, effects });
+
+impl ColorWords {
+    /// Puts the chosen word in the place of all others in an item of a definition.
+    pub(super) fn reword<T>(&self, item: &mut T)
+    where
+        T: serde::Serialize + serde::de::DeserializeOwned,
+    {
+        let category = fineprint_dsl::text::RewritableCategory::ColorWord;
+        for from in COLOR_WORDS.into_iter().filter(|from| *from != self.to) {
+            crate::layers::reword(item, (category, from, self.to.as_str()));
+        }
+    }
+}
+
+/// Whether `rule` changes every color word to the one chosen for its source: a `ZONE_RULE` with the
+/// action `COLOR_WORDS` and `chosenColor: true`.
+pub(super) fn color_word_rule(rule: &RuleModification) -> bool {
+    rule.kind == RuleKind::ZoneRule
+        && rule
+            .params
+            .get("action")
+            .is_some_and(|a| a == "COLOR_WORDS")
+        && rule.params.get("chosenColor").is_some_and(|v| v == true)
+        && rule.params.len() == 2
+        && rule.cost.is_none()
+}
 
 impl RuleSet {
     pub(super) fn graveyard_abilities_lost(&self, p: PlayerId) -> bool {
@@ -569,6 +608,110 @@ impl World {
             }
         }
         self.events.set_locked_counters(locked);
+    }
+
+    /// CR 612.1, 613.1c. Every permanent and spell has the color word that was chosen for one of
+    /// the permanents in the place of all others. Each of them gets the change once.
+    pub(super) fn sync_color_words(&mut self) -> Result<(), Interrupt> {
+        use crate::layers::{Affected, ContinuousEffect, EffectOrigin, LayerModification};
+        let mut now = BTreeMap::new();
+        for id in self.permanents.ids() {
+            if let Some(word) = self.chosen_color_word(id) {
+                now.insert(id, word);
+            }
+        }
+        if now.is_empty() && self.play.color_words.is_empty() {
+            return Ok(());
+        }
+        let mut known = std::mem::take(&mut self.play.color_words);
+        known.retain(|id, change| {
+            let kept = now.get(id) == Some(&change.to);
+            if !kept {
+                for effect in &change.effects {
+                    self.game.remove_effect(*effect);
+                }
+            }
+            kept
+        });
+        let mut objects: BTreeSet<ObjectId> = self.permanents.ids().into_iter().collect();
+        let spells = self.play.stack.iter().map(|e| e.id);
+        objects.extend(spells.filter(|id| self.zones.object(*id).is_some()));
+        for (source, to) in now {
+            let controller = self
+                .live_controller(source)
+                .ok_or_else(|| failure("missing controller".into()))?;
+            let change = known.entry(source).or_insert_with(|| ColorWords {
+                to,
+                covered: BTreeSet::new(),
+                effects: Vec::new(),
+            });
+            let new: BTreeSet<ObjectId> = objects.difference(&change.covered).copied().collect();
+            if new.is_empty() {
+                continue;
+            }
+            let timestamp = self
+                .game
+                .stamp_resolved_effect()
+                .map_err(|e| failure(e.to_string()))?;
+            for from in COLOR_WORDS.into_iter().filter(|from| *from != change.to) {
+                let effect = ContinuousEffect {
+                    source: Some(source),
+                    controller,
+                    timestamp,
+                    layer: fineprint_dsl::ability::Layer::L3,
+                    is_cda: false,
+                    origin: EffectOrigin::Resolved,
+                    affected: Affected::Objects(new.clone()),
+                    modification: LayerModification::RewriteText {
+                        category: fineprint_dsl::text::RewritableCategory::ColorWord,
+                        from: from.into(),
+                        to: change.to.clone(),
+                    },
+                };
+                let id = self
+                    .game
+                    .register_effect(effect, None)
+                    .map_err(|e| failure(e.to_string()))?;
+                change.effects.push(id);
+            }
+            // A spell keeps its instructions and its targets on the stack.
+            for entry in self.play.stack.iter_mut().filter(|e| new.contains(&e.id)) {
+                change.reword(&mut entry.instructions);
+                if let Some(slots) = self.play.slots.get_mut(&entry.id) {
+                    change.reword(slots);
+                }
+            }
+            change.covered.extend(new);
+        }
+        self.play.color_words = known;
+        Ok(())
+    }
+
+    /// The color word chosen for the permanent `id`, if it changes all others to it.
+    fn chosen_color_word(&self, id: ObjectId) -> Option<String> {
+        use fineprint_dsl::ability::{AbilityAST, StaticEffect};
+        let states = |abilities: &[AbilityAST]| {
+            abilities.iter().any(|a| {
+                matches!(a, AbilityAST::Static(a) if a.effects.iter().any(|e| {
+                    matches!(e, StaticEffect::Rule(rule) if color_word_rule(rule))
+                }))
+            })
+        };
+        let def = self.defs.get(&self.zones.object(id)?.card)?;
+        if self.permanents.get(id)?.status().phased_out
+            || !def.faces.iter().any(|face| states(&face.abilities))
+            || !states(&InterpEnv::object(self, id)?.characteristics.abilities)
+        {
+            return None;
+        }
+        let crate::memory::ChoiceValue::Color(chosen) =
+            self.memories.get(id)?.choice("chosenColor")?
+        else {
+            return None;
+        };
+        // The choice is kept as the letter of the color.
+        let at = ["W", "U", "B", "R", "G"].iter().position(|c| c == chosen)?;
+        Some(COLOR_WORDS[at].into())
     }
 
     /// CR 614.1a, 701.23a. Exiles the cards that `searcher` found in their own library if a rule
@@ -1177,6 +1320,11 @@ impl World {
             })
             .filter_map(|e| {
                 let params = &e.modification.params;
+                if e.action() == Some("GRANT_SPELL_METHOD")
+                    && params.get("method").is_some_and(|v| v == "assist")
+                {
+                    return Some(PaymentMethod::Assist);
+                }
                 if let Some(label) = params.get("method").and_then(|v| v.as_str()) {
                     return [
                         PaymentMethod::Convoke,

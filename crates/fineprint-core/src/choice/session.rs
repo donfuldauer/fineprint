@@ -74,6 +74,9 @@ pub(crate) struct Departures {
 #[derive(Debug)]
 pub struct ChoiceContext<'a> {
     pub(crate) departures: Departures,
+    /// CR 724.5. The player who is controlled while the spell or ability that resolves does so, and
+    /// who controls them. A question during it is answered by that player.
+    pub(crate) resolution_control: Option<(PlayerId, PlayerId)>,
     answers: &'a [ChoiceResponse],
     capture: Vec<ChoiceTrace>,
     replay_ids: &'a [RequestId],
@@ -157,6 +160,7 @@ impl<'a> ChoiceContext<'a> {
             given: None,
             decided: Vec::new(),
             departures: Departures::default(),
+            resolution_control: None,
             suspended: None,
             misuse: None,
             #[cfg(feature = "simulation")]

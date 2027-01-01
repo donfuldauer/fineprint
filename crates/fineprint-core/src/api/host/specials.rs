@@ -802,7 +802,8 @@ impl World {
             return false;
         }
         let limit = crate::mana::MAX_SOLUTIONS;
-        let tappers = u64::try_from(board.waterbend_tappers(p).len()).unwrap_or(u64::MAX);
+        let only = crate::keywords::creatures_pay(cost.other());
+        let tappers = u64::try_from(board.waterbend_tappers(p, only).len()).unwrap_or(u64::MAX);
         let mut cut = false;
         for taps in 0..=waterbend.generic.min(tappers) {
             let mut mana = whole;

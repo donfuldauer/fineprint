@@ -127,6 +127,65 @@ struct ReturnNoted {
     counters: BTreeMap<String, i64>,
 }
 
+/// `native.spell.delay`: a spell is exiled with counters, and its controller puts it back onto the
+/// stack when the last of them is gone.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DelaySpell {
+    objects: ObjectSelectorAST,
+    kind: String,
+    counters: fineprint_dsl::expr::ValueExpressionAST,
+}
+
+/// `native.spell.put_back`: the step of [`DelaySpell`] at the beginning of an upkeep.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PutBack {
+    objects: ObjectSelectorAST,
+    kind: String,
+}
+
+/// `native.spell.counter_if_destroys`: a spell is countered if it would destroy one of `destroys`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CounterDestroyer {
+    objects: ObjectSelectorAST,
+    destroys: ObjectSelectorAST,
+}
+
+/// `native.control.play_card`: the controller of the effect controls `player` for the rest of the
+/// resolution, who plays the card `objects` if able, with mana of their lands only.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlayCard {
+    player: PlayerSelectorAST,
+    objects: ObjectSelectorAST,
+}
+
+/// `native.spell.cast_face_down`: the controller of the effect may cast one of `objects` face down as
+/// a 2/2 creature spell without paying its mana cost.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct CastFaceDown {
+    objects: ObjectSelectorAST,
+    /// Only a card whose mana cost the mana of this payment could pay.
+    paid_by: Option<PaidBy>,
+    /// The creature is turned face up instead of dealing damage, being dealt damage or becoming
+    /// tapped. The event then happens to it face up.
+    unmasked: Option<bool>,
+}
+
+/// Whose mana [`CastFaceDown`] looks at.
+#[derive(Debug, Deserialize)]
+enum PaidBy {
+    /// The mana spent to activate the ability that resolves.
+    #[serde(rename = "ACTIVATION")]
+    Activation,
+}
+
+/// How often a payment that the limits of [`PlayCard`] don't allow can be taken back.
+const PLAY_ATTEMPTS: usize = 3;
+
 /// A name of a memory key without a reserved sign.
 fn word(key: &str) -> bool {
     !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric())
@@ -158,6 +217,13 @@ pub(super) fn procedure_fault(call: &Map<String, Value>) -> Option<String> {
         "native.combat.exchange_blocks" => parsed::<ExchangeBlocks>(params).is_some(),
         "native.zone.exile_noted" => parsed::<ExileNoted>(params).is_some(),
         "native.zone.return_noted" => parsed::<ReturnNoted>(params).is_some(),
+        "native.spell.delay" => parsed::<DelaySpell>(params).is_some_and(|p| word(&p.kind)),
+        "native.spell.put_back" => parsed::<PutBack>(params).is_some_and(|p| word(&p.kind)),
+        "native.spell.counter_if_destroys" => parsed::<CounterDestroyer>(params).is_some(),
+        "native.spell.cast_face_down" => {
+            parsed::<CastFaceDown>(params).is_some_and(|p| p.unmasked != Some(false))
+        }
+        "native.control.play_card" => parsed::<PlayCard>(params).is_some(),
         _ => return None,
     };
     (!sound).then(|| format!("{id}: a parameter is missing, unknown or out of range"))
@@ -187,8 +253,369 @@ impl World {
             }
             "native.zone.exile_noted" => self.exile_noted(choices, ctx, &read(params)?),
             "native.zone.return_noted" => self.return_noted(choices, ctx, &read(params)?),
+            "native.spell.delay" => self.delay_spells(choices, ctx, &read(params)?),
+            "native.spell.put_back" => self.count_down_spells(choices, ctx, &read(params)?),
+            "native.spell.counter_if_destroys" => {
+                self.counter_destroyers(choices, ctx, &read(params)?)
+            }
+            "native.spell.cast_face_down" => self.cast_masked(choices, ctx, &read(params)?),
+            "native.control.play_card" => self.make_play(choices, ctx, &read(params)?),
             _ => Err(invalid()),
         }
+    }
+
+    /// The mana that was spent to activate the ability that resolves (CR 602.2b), without what it
+    /// could be spent on.
+    fn activation_mana(&self, source: ObjectId) -> crate::mana::ManaPool {
+        let mut pool = crate::mana::ManaPool::new();
+        let history = (self.play.hooks.resolving)
+            .and_then(|entry| self.memories.get(entry))
+            .and_then(|m| m.spell_history());
+        for ((kind, from), n) in history.into_iter().flat_map(|h| &h.mana_spent) {
+            let found = crate::mana::ManaType::ALL
+                .into_iter()
+                .find(|t| t.as_str() == kind);
+            let Some(mana) = found else { continue };
+            for _ in 0..*n {
+                let unit = crate::mana::ManaUnit::new(mana, source);
+                pool.add(if from == "snow" { unit.snow() } else { unit });
+            }
+        }
+        pool
+    }
+
+    // CR 601.2b, 608.2g, 708.4. The choice and its cards are seen by the caster alone.
+    fn cast_masked(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        cast: &CastFaceDown,
+    ) -> Result<(), Interrupt> {
+        let caster = ctx.controller;
+        let mut cards = self.found(ctx, &cast.objects)?;
+        if let Some(PaidBy::Activation) = cast.paid_by {
+            let pool = self.activation_mana(ctx.source.ok_or_else(invalid)?);
+            cards.retain(|id| {
+                let cost = self.face_at(*id, 0).and_then(|f| f.mana_cost.as_ref());
+                cost.is_some_and(|cost| super::symbols::mana_pays(&pool, cost))
+            });
+        }
+        let cards = self.face_down_options(caster, cards)?;
+        let spec = json!({"chooser":{"ref":"CONTROLLER"},"kind":"OBJECTS","min":{"LITERAL":0},
+            "max":{"LITERAL":1},"hidden":true});
+        let spec = serde_json::from_value(spec).map_err(broken)?;
+        let choice = ObjectChoice {
+            spec: Some(&spec),
+            default_chooser: caster,
+            candidates: cards,
+            min: 0,
+            max: 1,
+            cr: "CR 608.2d",
+        };
+        let Some(&object) = effects::choose_objects(self, choices, ctx, choice)?.first() else {
+            return Ok(());
+        };
+        self.cast_face_down(choices, caster, object, cast.unmasked == Some(true))
+    }
+
+    /// Whether `id` is a face-down permanent that is turned face up as it would deal damage, be
+    /// dealt damage or become tapped.
+    fn is_masked(&self, id: ObjectId) -> bool {
+        self.permanents.get(id).is_some_and(|p| {
+            p.status().face_down
+                && matches!(p.designation("faceDownProfile"),
+                    Some(crate::state::DesignationValue::Text(t)) if t == super::resolve::MASKED)
+        })
+    }
+
+    /// The masked permanents that deal damage, are dealt damage or become tapped in `events`.
+    pub(super) fn masked_in<'a>(
+        &self,
+        events: impl Iterator<Item = &'a GameEvent>,
+    ) -> BTreeSet<ObjectId> {
+        let mut found = BTreeSet::new();
+        for event in events {
+            match event {
+                GameEvent::Tap { object }
+                    if self
+                        .permanents
+                        .get(*object)
+                        .is_some_and(|p| !p.status().tapped) =>
+                {
+                    found.insert(*object);
+                }
+                GameEvent::Damage {
+                    source,
+                    target,
+                    amount,
+                    ..
+                } if *amount > 0 => {
+                    found.extend(*source);
+                    if let crate::events::DamageTarget::Object(id) = target {
+                        found.insert(*id);
+                    }
+                }
+                _ => {}
+            }
+        }
+        found.retain(|id| self.is_masked(*id));
+        found
+    }
+
+    /// CR 614.1a, 708.8. Turns the masked permanents among `ids` face up, just before the event
+    /// that they are turned face up for.
+    pub(super) fn unmask(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        mut ids: BTreeSet<ObjectId>,
+    ) -> Result<(), Interrupt> {
+        ids.retain(|id| {
+            self.is_masked(*id)
+                && !self.face_up_prohibited(*id)
+                && !self.face_down_is_instant_or_sorcery(*id)
+        });
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let events = ids.iter().map(|&object| GameEvent::TurnFaceUp { object });
+        let batch = EventBatch::from_events(events.collect());
+        effects::EffectHost::emit(self, choices, batch)?;
+        for id in ids {
+            self.as_turned_face_up(choices, id)?;
+        }
+        Ok(())
+    }
+
+    /// As [`World::unmask`], for events that are carried out where nobody can be asked.
+    pub(super) fn unmask_unprompted(&mut self, events: &[GameEvent]) -> Result<(), Interrupt> {
+        let ids = self.masked_in(events.iter());
+        self.unmask(&mut ChoiceContext::auto_default(), ids)
+    }
+
+    // CR 608.2g, 724.5. The card is played as this resolves. Its type sets no timing for that, but
+    // a land needs its player's turn and a land play that is left (CR 305.3).
+    fn make_play(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        play: &PlayCard,
+    ) -> Result<(), Interrupt> {
+        let players = effects::players_of(self, ctx, &play.player)?;
+        let &[player] = players.as_slice() else {
+            return Ok(());
+        };
+        self.play.control.control_resolution(player, ctx.controller);
+        choices.resolution_control = self.play.control.resolution();
+        let Some(&object) = self.found(ctx, &play.objects)?.first() else {
+            return Ok(());
+        };
+        let Some(card) = self.zones.object(object).map(|o| o.card) else {
+            return Ok(());
+        };
+        let pool = |w: &World| {
+            let mut counts: BTreeMap<crate::mana::ManaUnit, usize> = BTreeMap::new();
+            for unit in w.play.pools.get(&player).map_or(&[][..], |p| p.units()) {
+                *counts.entry(unit.clone()).or_default() += 1;
+            }
+            counts
+        };
+        for _ in 0..PLAY_ATTEMPTS {
+            let before = self.clone();
+            let held = pool(self);
+            self.play.control.limit_mana(Some(player));
+            let begun = self.play_from_effect(choices, player, object, ctx.source)?;
+            self.play.control.limit_mana(None);
+            if !begun {
+                return Ok(());
+            }
+            // The mana has to be spent on the card, or on mana abilities that pay for it.
+            let wasted = (pool(self).iter()).any(|(unit, n)| held.get(unit).unwrap_or(&0) < n);
+            if wasted {
+                self.go_back(before);
+                continue;
+            }
+            let played = (self.zones.object_of_card(card)).filter(|new| *new != object);
+            let Some(new) = played else {
+                continue;
+            };
+            if self
+                .zones
+                .object(new)
+                .is_some_and(|o| o.zone == ZoneId::Stack)
+            {
+                (self.play.control).control_during(new, player, ctx.controller);
+            }
+            return Ok(());
+        }
+        Ok(())
+    }
+
+    // CR 603.7b-c. The spell itself goes to exile, and what was chosen for it is kept. A copy of a
+    // spell has no card that could come back.
+    fn delay_spells(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        delay: &DelaySpell,
+    ) -> Result<(), Interrupt> {
+        for id in self.stack_entries_of(ctx, &delay.objects)? {
+            let (Some(spell), Some(o)) = (self.spell_snapshot(id), self.zones.object(id)) else {
+                continue;
+            };
+            let card = o.card;
+            let holder = (self.play.stack.iter())
+                .find(|e| e.id == id)
+                .map_or(ctx.controller, |e| e.controller);
+            effects::EffectHost::emit(
+                self,
+                choices,
+                EventBatch::from_events(vec![GameEvent::ZoneChange {
+                    object: id,
+                    request: MoveRequest::new(ZoneKind::Exile),
+                    cause: ZoneChangeCause::Exile,
+                }]),
+            )?;
+            if self.zones.object(id).is_none() {
+                self.pop_entry(id);
+            }
+            let exiled = (self.zones.object_of_card(card))
+                .filter(|new| (self.zones.object(*new)).is_some_and(|o| o.zone == ZoneId::Exile));
+            let Some(exiled) = exiled else {
+                continue;
+            };
+            self.delay_spell(exiled, spell);
+            let bound = |name: &str| json!({"ref":"BOUND","var":name});
+            let mut own = ctx.clone();
+            (own.bindings).insert("$delayed".into(), vec![Referent::Object(exiled)]);
+            (own.bindings).insert("$holder".into(), vec![Referent::Player(holder)]);
+            let steps = [
+                json!({"op":"PUT_COUNTERS","objects":bound("$delayed"),"kind":delay.kind,
+                    "count":delay.counters}),
+                json!({"op":"CREATE_DELAYED_TRIGGER","oneShot":false,
+                    "captures":{"$delayed":bound("$delayed"),"$holder":bound("$holder")},
+                    "trigger":{"mode":"PHASE_STEP","step":"UPKEEP","whose":bound("$holder")},
+                    "interveningIf":{"pred":"COMPARE","cmp":"GE","rhs":{"LITERAL":1},
+                        "lhs":{"COUNT":{"zones":["EXILE"],"pred":"SAME_AS","ref":"BOUND",
+                            "var":"$delayed"}}},
+                    "effect":[{"op":"NATIVE_EFFECT","id":"native.spell.put_back","version":1,
+                        "params":{"objects":bound("$delayed"),"kind":delay.kind}}]}),
+            ];
+            for step in steps {
+                let step = serde_json::from_value(step).map_err(broken)?;
+                self.instruction(choices, &own, &step)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn count_down_spells(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        back: &PutBack,
+    ) -> Result<(), Interrupt> {
+        for id in self.found(ctx, &back.objects)? {
+            let left = |w: &World| {
+                w.zones.object(id).filter(|o| o.zone == ZoneId::Exile)?;
+                Some(
+                    w.events
+                        .markers()
+                        .counters(id)
+                        .get(&back.kind)
+                        .copied()
+                        .unwrap_or(0),
+                )
+            };
+            if left(self).is_some_and(|n| n > 0) {
+                self.execute_one(GameEvent::RemoveCounters {
+                    target: crate::events::CounterTarget::Object(id),
+                    kind: back.kind.clone(),
+                    amount: 1,
+                })?;
+            }
+            if left(self) == Some(0) {
+                self.put_back_spell(choices, id)?;
+            }
+        }
+        Ok(())
+    }
+
+    // CR 608.2c, 701.8a. What the spell would do if it resolved now, with its targets and the
+    // values chosen for it. Choices and chance during its resolution aren't foreseen.
+    fn counter_destroyers(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        counter: &CounterDestroyer,
+    ) -> Result<(), Interrupt> {
+        let kept: BTreeSet<ObjectId> = self.found(ctx, &counter.destroys)?.into_iter().collect();
+        for id in self.stack_entries_of(ctx, &counter.objects)? {
+            let Some(entry) = self.play.stack.iter().find(|e| e.id == id).cloned() else {
+                continue;
+            };
+            let mut own = super::environment::context(entry.controller, id);
+            own.x = (self.play.proposals.get(&id))
+                .and_then(|p| p.costs.x)
+                .and_then(|x| i64::try_from(x).ok());
+            for t in &entry.targets {
+                let target = match t.target {
+                    crate::choice::ChoiceTarget::Player(p) => Referent::Player(p),
+                    crate::choice::ChoiceTarget::Object(o) => Referent::Object(o),
+                };
+                own.add_target(t.slot as usize, target);
+            }
+            self.install_links(&mut own);
+            if self.destroys_one(&own, &entry.instructions, &kept)? {
+                let mut bound = ctx.clone();
+                (bound.bindings).insert("$countered".into(), vec![Referent::Object(id)]);
+                let step = json!({"op":"COUNTER_SPELL",
+                    "objects":{"ref":"BOUND","var":"$countered"}});
+                let step = serde_json::from_value(step).map_err(broken)?;
+                self.instruction(choices, &bound, &step)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn destroys_one(
+        &self,
+        ctx: &EvalContext,
+        steps: &[Instruction],
+        kept: &BTreeSet<ObjectId>,
+    ) -> Result<bool, Interrupt> {
+        for step in steps {
+            let found = match step {
+                Instruction::Destroy { objects, .. } => {
+                    self.found(ctx, objects)?.iter().any(|&id| {
+                        kept.contains(&id)
+                            && !effects::EffectHost::prohibited(
+                                self,
+                                &effects::Prohibited::Destroy(id),
+                            )
+                    })
+                }
+                Instruction::If {
+                    cond,
+                    then,
+                    otherwise,
+                } => {
+                    let holds = interp::eval_predicate_player(self, ctx, cond, ctx.controller)
+                        .map_err(broken)?;
+                    let taken = if holds {
+                        Some(then)
+                    } else {
+                        otherwise.as_ref()
+                    };
+                    self.destroys_one(ctx, taken.map_or(&[][..], Vec::as_slice), kept)?
+                }
+                Instruction::FollowMove { body, .. } => self.destroys_one(ctx, body, kept)?,
+                _ => false,
+            };
+            if found {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn found(
@@ -205,7 +632,7 @@ impl World {
     }
 
     /// Asks `p` for one of the numbers `offered`. A `hidden` answer is told to nobody else.
-    fn ask_number(
+    pub(super) fn ask_number(
         choices: &mut ChoiceContext<'_>,
         (p, source): (PlayerId, ObjectId),
         offered: &[u32],

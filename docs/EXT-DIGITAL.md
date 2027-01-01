@@ -22,6 +22,15 @@ describe conjure, perpetual and seek. Section 11.5 supplies copy and knowledge p
 * SEEK samples one matching card from the controller's library without revealing
   it or reordering the rest. Invalidate known positions at and below the removal.
 
+## Keyword abilities
+
+PRISMATIC (vocabulary rule reference `EXT-DIGITAL`, no rule number) is a static ability of a card:
+mana can be spent as though it were mana of any color to cast it, from every zone that it can be
+cast from. This covers the total cost of that spell, additional costs with mana included, and
+nothing else: no ability of the card and no other spell. Colorless mana can pay for a color
+as well, but colored mana can't pay for {C}.
+It can be printed, granted, or gained perpetually (`"keywords":["PRISMATIC"]`).
+
 ## Choices and state
 
 [DRAFT](https://magic.wizards.com/en/news/mtg-arena/mtg-arena-state-game-alchemy-2021-12-02)
@@ -63,7 +72,7 @@ Unrecognized fields and unknown kinds fail the instruction.
 |---|---|
 | CONJURE | definition, optional zone, count, player, entryCounters and thenEdit |
 | CONJURE_RANDOM | objects (predicates without zones), optional zone, count, player, entryCounters and thenEdit |
-| DUPLICATE | objects, optional zone, player, entryCounters and thenEdit |
+| DUPLICATE | objects, optional zone, player, entryCounters, linkId, randomPerPlayer and thenEdit |
 | SEEK | optional objects, player, count, and one of putOntoBattlefield, thenMoveTo or thenEdit |
 | PERPETUAL | objects, power, toughness, optional choose and the change fields below |
 | INCORPORATE | objects, mana cost string, optional power and toughness deltas |
@@ -134,6 +143,9 @@ complete, can be in a deck and match `objects`, with the seeded stream. The
 result depends on the cards that are registered. `player` names who conjures
 or drafts instead of the controller. `entryCounters` maps kinds of counters to
 numbers for cards conjured onto the battlefield.
+
+`randomPerPlayer` (a value) makes DUPLICATE pick that many of `objects` at random, anew for each
+player who conjures. `objects` is then read as if that player controlled the effect.
 
 HAS_DESIGNATION with STARTING_DECK holds for a card that was in the deck of its
 owner as the game started, while nobody else controls it. MEMORY

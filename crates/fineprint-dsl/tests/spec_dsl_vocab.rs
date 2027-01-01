@@ -10,6 +10,9 @@ use fineprint_dsl::canonical;
 use fineprint_dsl::vocab::RulesVocabulary;
 use serde_json::Value;
 
+/// The rule reference of a keyword ability outside the CR.
+const EXT: &str = fineprint_dsl::vocab::EXTENSION_REF;
+
 fn vocab() -> &'static RulesVocabulary {
     RulesVocabulary::bundled().expect("the committed vocabulary loads")
 }
@@ -151,7 +154,7 @@ fn req_dsl_014_keyword_ids() {
     assert!(
         v.keyword_abilities
             .iter()
-            .all(|k| k.rule_ref.starts_with("702."))
+            .all(|k| k.rule_ref.starts_with("702.") || k.rule_ref == EXT)
     );
     assert!(
         v.keyword_actions
@@ -357,7 +360,7 @@ fn req_sub_001_no_card_data_or_prose() {
     assert!(strings.len() > 500);
     for (key, s) in &strings {
         if key == "ruleRef" {
-            assert!(fineprint_dsl::vocab::is_rule_ref(s), "{s}");
+            assert!(fineprint_dsl::vocab::is_rule_ref(s) || *s == EXT, "{s}");
             continue;
         }
         assert!(!has_rule_number(s), "rule number outside ruleRef: {s}");

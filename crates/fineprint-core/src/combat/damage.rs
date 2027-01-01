@@ -630,6 +630,20 @@ pub fn participants(
     }
 }
 
+/// The creatures that would assign combat damage in `step`, ascending (CR 510.1a-d).
+pub(crate) fn assigning(
+    host: &dyn DamageHost,
+    start: &DamageStart,
+    step: DamageStep,
+) -> BTreeSet<ObjectId> {
+    groups(host, &participants(host, start, step))
+        .into_iter()
+        .flatten()
+        .filter(|&(c, role)| plan(host, c, role, &Assignment::new()) != Plan::Nothing)
+        .map(|(c, _)| c)
+        .collect()
+}
+
 /// The lethal-damage floor of one blocker (REQ-TURN-002, REQ-NET-003; CR 702.19b, 120.6,
 /// 702.2c): 0 if `toughness <= 0` or `marked + other_assigned >= toughness`; else 1 if the
 /// assigning source has `deathtouch`; else `toughness - marked - other_assigned`. Saturating.

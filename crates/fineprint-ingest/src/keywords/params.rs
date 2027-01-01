@@ -562,6 +562,7 @@ pub(super) fn params(
         | "PARADIGM"
         | "PERSIST"
         | "PHASING"
+        | "PRISMATIC"
         | "TRAVEL"
         | "PROVOKE"
         | "PROWESS"

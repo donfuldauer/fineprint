@@ -250,7 +250,10 @@ fn resolve_slots(
                     push_referent(env, &mut out, *referent);
                 }
             }
-            None => return Err(InterpError::UnboundVariable(var.clone())),
+            None => match fixed_player(var) {
+                Some(p) => push_player(env, &mut out, p),
+                None => return Err(InterpError::UnboundVariable(var.clone())),
+            },
         },
         ReferenceAST::Linked { link_id } => match ctx.linked.get(link_id) {
             Some(list) if !list.is_empty() => {
@@ -525,6 +528,19 @@ pub fn partition_possible<T>(
         }
     }
     out
+}
+
+const FIXED_PLAYER: &str = "$granter_";
+
+/// The variable that stands for `player` in an ability that an effect gave (CR 608.2h).
+pub(crate) fn fixed_player_variable(player: PlayerId) -> String {
+    format!("{FIXED_PLAYER}{}", player.get())
+}
+
+/// The player that a variable of [`fixed_player_variable`] stands for.
+fn fixed_player(var: &str) -> Option<PlayerId> {
+    let n = var.strip_prefix(FIXED_PLAYER)?;
+    n.parse().ok().map(PlayerId::new)
 }
 
 #[cfg(test)]

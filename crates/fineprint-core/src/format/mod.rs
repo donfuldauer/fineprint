@@ -58,11 +58,16 @@ pub const ALL_PRESET_IDS: &[&str] = &[
     "ante",
 ];
 
+pub(crate) use leader::chosen_colors;
 pub use presets::{PRESET_BANLIST_VERSION, PRESET_IDS, multiplayer, preset};
 pub(crate) use validate::required_variants;
 pub use validate::{
     DeckEntry, DeckIssue, DeckIssueCode, DeckSubmission, DeckValidationResult, IssueSeverity,
     validate_deck,
 };
-pub(crate) use validate::{printed_mana_value, stated_copy_limit, stated_identity_exceptions};
+pub(crate) use validate::{
+    chooses_deck_colors, chooses_leader_color, lifts_deck_size, printed_mana_value,
+    stated_color_choice, stated_copy_limit, stated_identity_exceptions,
+};
+pub(crate) mod deck_colors;
 pub(crate) mod leave;

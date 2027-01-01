@@ -36,6 +36,8 @@ fn movement(step: &Instruction) -> Option<&Instruction> {
         } => Some(step),
         // CR 601.2a. A card that is cast moves to the stack.
         I::Move { .. } | I::CastFrom { .. } => Some(step),
+        // CR 707.12. A copy of a card that is cast moves to the stack too.
+        I::NativeEffect(n) if n.id == "native.copy.cast_copy_of_card" => Some(step),
         // docs/EXT-DIGITAL.md. The cards that these actions find or make.
         I::NativeEffect(n)
             if n.id == "native.digital"

@@ -19,6 +19,15 @@ use fineprint_dsl::card::CardFaceDSL;
 use fineprint_dsl::effect::Instruction;
 use fineprint_dsl::expr::{ObjectSelectorAST, PredicateAST, ReferenceAST, Zone};
 
+/// The profile of a face-down spell, and of the permanent that it becomes, which is turned face up
+/// instead of dealing damage, being dealt damage or becoming tapped (see [`World::unmask`]).
+pub(super) const MASKED: &str = "MASKED";
+
+/// Whether the spell with this mark is face down, and the permanent enters face down.
+pub(super) fn face_down_mode(mode: &str) -> bool {
+    matches!(mode, "MORPH" | "DISGUISE" | MASKED)
+}
+
 pub(super) fn face_down_cast(req: &CastRequest) -> Option<&str> {
     match &req.kind {
         CastKind::Spell { cast_mode, .. } if matches!(cast_mode.as_str(), "MORPH" | "DISGUISE") => {
@@ -489,6 +498,18 @@ impl World {
     }
     /// The script of `req`. Of several awaken abilities only `awaken` applies (CR 118.9a).
     pub(super) fn script_with(&self, req: &CastRequest, awaken: Option<&str>) -> Script {
+        let mut script = self.written_script(req, awaken);
+        if matches!(req.kind, CastKind::Spell { .. }) {
+            for change in self.play.color_words.values() {
+                change.reword(&mut script.slots);
+                change.reword(&mut script.modes);
+                change.reword(&mut script.effect);
+            }
+        }
+        script
+    }
+
+    fn written_script(&self, req: &CastRequest, awaken: Option<&str>) -> Script {
         if face_down_cast(req).is_some() {
             return Script::default();
         }
@@ -2086,6 +2107,16 @@ impl World {
                 .get_mut_or_default(id)
                 .set_choice("activation.auraSwap", crate::memory::ChoiceValue::Number(1));
         }
+        // CR 702.29a. A draw can be replaced because a cycling ability causes it.
+        if let CastKind::Ability { ability_id } = &req.kind
+            && self.is_keyword_activation(source, ability_id, "CYCLING")
+            && self.uses_turn_fact(super::replacement::CYCLING_OF)
+        {
+            self.memories.get_mut_or_default(id).set_choice(
+                super::cycling::BY_CYCLING,
+                crate::memory::ChoiceValue::Number(1),
+            );
+        }
         // CR 702.6e, 602.2a. The as-though exception belongs to the equip ability that is
         // activated, printed or granted, and stays with it on the stack.
         if let CastKind::Ability { ability_id } = &req.kind
@@ -2237,7 +2268,7 @@ impl World {
             .cost_layers
             .get(&id)
             .map(|(profile, _)| profile.clone())
-            .filter(|profile| matches!(profile.as_str(), "MORPH" | "DISGUISE"));
+            .filter(|profile| face_down_mode(profile));
         let sneak = self.play.sneak.get(&id).copied().flatten();
         // CR 712.10, 702.146b. The permanent enters with the face that was up on the stack.
         let back = self.play.back_faces.contains(&id) && self.nonmodal_back(id).is_some();
@@ -2435,6 +2466,14 @@ impl CastState for World {
     fn cost_spec(&self, req: &CastRequest, modes: &[u32]) -> CostSpec {
         self.announced_spec(req, modes)
     }
+    fn mode_chooser(
+        &mut self,
+        ctx: &mut ChoiceContext<'_>,
+        req: &CastRequest,
+        stack_object: ObjectId,
+    ) -> Result<PlayerId, Interrupt> {
+        self.pick_mode_chooser(ctx, req, stack_object)
+    }
     fn choose_cost_objects(
         &mut self,
         ctx: &mut ChoiceContext<'_>,
@@ -2442,6 +2481,7 @@ impl CastState for World {
         stack_object: ObjectId,
         costs: &CostChoice,
     ) -> Result<(), Interrupt> {
+        self.offer_free_spending(ctx, req, stack_object, costs)?;
         self.announce_sacrifices(ctx, req, stack_object, costs)
     }
     fn cost_objects_missing(&self, stack_object: ObjectId) -> bool {

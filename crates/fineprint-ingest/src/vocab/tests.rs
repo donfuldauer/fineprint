@@ -231,6 +231,7 @@ fn req_obj_001_synthetic_vocabulary() {
             t("GLEAM", "Gleam", "702.2"),
             t("DOUBLE_SHIMMER", "Double Shimmer", "702.3"),
             t("GLOW", "Glow", "702.4"),
+            t("PRISMATIC", "Prismatic", "EXT-DIGITAL"),
         ]
     );
     let counters: Vec<(&str, &str, &str)> = v

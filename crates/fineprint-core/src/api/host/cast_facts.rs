@@ -9,7 +9,9 @@
 use super::environment::context;
 use super::*;
 use crate::memory::{CAST_FACT, ChoiceValue};
-use fineprint_dsl::ability::{RuleKind, RuleModification, StaticAbilityAST, StaticEffect};
+use fineprint_dsl::ability::{
+    AbilityAST, RuleKind, RuleModification, StaticAbilityAST, StaticEffect,
+};
 use fineprint_dsl::expr::{ValueExpressionAST, Zone};
 
 const REMEMBER_AT_CAST: &str = "REMEMBER_AT_CAST";
@@ -22,7 +24,12 @@ const CHOOSE_AT_CAST: &str = "CHOOSE_AT_CAST";
 /// A choice of a `CHOOSE_AT_CAST` rule.
 enum CastChoice<'a> {
     CreatureType,
-    OpponentOption { key: &'a str, options: i64 },
+    /// An opponent chooses the modes of the spell, as it is announced.
+    OpponentModes,
+    OpponentOption {
+        key: &'a str,
+        options: i64,
+    },
 }
 
 fn is_choice(rule: &RuleModification) -> bool {
@@ -40,6 +47,9 @@ fn cast_choice(rule: &RuleModification) -> Option<CastChoice<'_>> {
     if kind == "CREATURE_TYPE" {
         return (params.len() == 2).then_some(CastChoice::CreatureType);
     }
+    if kind == "OPPONENT_MODES" {
+        return (params.len() == 2).then_some(CastChoice::OpponentModes);
+    }
     let key = params.get("key")?.as_str()?;
     let options = params.get("options")?.as_i64()?;
     let sound = kind == "OPPONENT_OPTION"
@@ -55,6 +65,39 @@ fn is_fact(rule: &RuleModification) -> bool {
             .params
             .get("action")
             .is_some_and(|v| v == REMEMBER_AT_CAST)
+}
+
+/// The action of a `ZONE_RULE` by which the other effects of the same static ability go on until end
+/// of turn after the permanent has left the battlefield (CR 611.3b is the rule without it).
+const OUTLASTS_SOURCE: &str = "OUTLASTS_SOURCE";
+
+fn outlasts(rule: &RuleModification) -> bool {
+    rule.kind == RuleKind::ZoneRule
+        && (rule.params.get("action")).is_some_and(|v| v == OUTLASTS_SOURCE)
+}
+
+/// What goes on of `a` once its source has left.
+fn outlasting(a: &StaticAbilityAST) -> Option<StaticAbilityAST> {
+    let mut rest = a.clone();
+    rest.effects
+        .retain(|e| !matches!(e, StaticEffect::Rule(rule) if outlasts(rule)));
+    // CR 114.4. An emblem carries it.
+    rest.base.functions_in = Some(vec![Zone::Command]);
+    (rest.effects.len() < a.effects.len() && !rest.effects.is_empty()).then_some(rest)
+}
+
+/// Whether nothing in `v` names the source of the ability, which is gone when it goes on.
+fn sourceless(v: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match v {
+        Value::Object(map) => {
+            map.get("ref")
+                .is_none_or(|r| r == "AFFECTED" || r == "CONTROLLER")
+                && map.values().all(sourceless)
+        }
+        Value::Array(items) => items.iter().all(sourceless),
+        _ => true,
+    }
 }
 
 /// The key and the value of a sound rule.
@@ -113,9 +156,33 @@ pub(super) fn cast_fact_fault(a: &StaticAbilityAST) -> Option<String> {
     {
         return Some(
             "ZONE_RULE CHOOSE_AT_CAST: it needs functionsIn STACK, no condition, and choose \
-             CREATURE_TYPE, or OPPONENT_OPTION with a key cast.fact.<name> and 2 to 10 options"
+             CREATURE_TYPE, OPPONENT_MODES, or OPPONENT_OPTION with a key cast.fact.<name> and 2 to 10 options"
                 .into(),
         );
+    }
+    let marks = |e: &StaticEffect| matches!(e, StaticEffect::Rule(rule) if outlasts(rule));
+    if a.effects.iter().any(marks) {
+        let bare = |e: &StaticEffect| {
+            !marks(e)
+                || matches!(e, StaticEffect::Rule(rule)
+                    if rule.params.len() == 1 && rule.cost.is_none())
+        };
+        let sound = a.base.functions_in.is_none()
+            && a.base.condition.is_none()
+            && a.effects.iter().all(bare)
+            && outlasting(a).is_some_and(|rest| {
+                rest.effects
+                    .iter()
+                    .all(|e| matches!(e, StaticEffect::Char(_)))
+                    && serde_json::to_value(&rest.effects).is_ok_and(|v| sourceless(&v))
+            });
+        if !sound {
+            return Some(
+                "ZONE_RULE OUTLASTS_SOURCE: it stands alone beside CHAR effects that don't name \
+                 the source, without functionsIn and condition"
+                    .into(),
+            );
+        }
     }
     a.effects
         .iter()
@@ -128,6 +195,45 @@ pub(super) fn cast_fact_fault(a: &StaticAbilityAST) -> Option<String> {
 }
 
 impl World {
+    /// CR 611.2a. Static abilities that go on until end of turn after their source has left the
+    /// battlefield. An object in the command zone carries them until the cleanup step, so that they
+    /// still apply to whatever they describe.
+    pub(super) fn keep_outlasting(
+        &mut self,
+        before: &World,
+        events: &[crate::triggers::TriggerEvent],
+    ) -> Result<(), Interrupt> {
+        if !self.asks_for(&[OUTLASTS_SOURCE]) {
+            return Ok(());
+        }
+        // One object can be in several events of the same change.
+        let gone: std::collections::BTreeSet<ObjectId> = (events.iter())
+            .filter_map(|event| event.subject_pre)
+            .filter(|&id| before.permanents.get(id).is_some())
+            .filter(|&id| self.permanents.get(id).is_none())
+            .collect();
+        for id in gone {
+            let view = crate::interp::InterpEnv::object(before, id);
+            let Some((view, player)) = view.and_then(|v| v.controller.map(|p| (v, p))) else {
+                continue;
+            };
+            let kept: Vec<AbilityAST> = (view.characteristics.abilities.iter())
+                .filter_map(|a| match a {
+                    AbilityAST::Static(a) => outlasting(a).map(AbilityAST::Static),
+                    _ => None,
+                })
+                .collect();
+            if kept.is_empty() || self.has_lost(player) {
+                continue;
+            }
+            for id in self.give_emblems(&[player], &kept)? {
+                let memory = self.memories.get_mut_or_default(id);
+                memory.set_choice(super::tokens::BRIEF_EMBLEM, ChoiceValue::Number(1));
+            }
+        }
+        Ok(())
+    }
+
     /// CR 601.2b, 601.2h. Asks for what `CHOOSE_AT_CAST` rules of the spell `id` have chosen as `p`
     /// casts it.
     pub(super) fn make_cast_choices(
@@ -180,10 +286,40 @@ impl World {
                     memory.set_choice("chosenPlayer", ChoiceValue::Player(chooser));
                     memory.set_choice(key, ChoiceValue::Number(n));
                 }
-                None => {}
+                Some(CastChoice::OpponentModes) | None => {}
             }
         }
         Ok(())
+    }
+
+    /// CR 601.2b, 700.2. Who chooses the modes of the spell `id`. An opponent that does is picked
+    /// by the caster and kept as `chosenPlayer`.
+    pub(super) fn pick_mode_chooser(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        req: &crate::casting::CastRequest,
+        id: ObjectId,
+    ) -> Result<PlayerId, Interrupt> {
+        let own = |a: &fineprint_dsl::ability::AbilityAST| {
+            matches!(a, fineprint_dsl::ability::AbilityAST::Static(a)
+                if a.effects.iter().any(|e| matches!(e, StaticEffect::Rule(rule)
+                    if matches!(cast_choice(rule), Some(CastChoice::OpponentModes)))))
+        };
+        if !matches!(req.kind, crate::casting::CastKind::Spell { .. })
+            || self.zones.object(id).is_none_or(|o| o.face_down)
+            || !(self.face(id)).is_some_and(|face| face.abilities.iter().any(own))
+        {
+            return Ok(req.caster);
+        }
+        let Some(chooser) = self.pick_opponent(choices, req.caster, id)? else {
+            return Ok(req.caster);
+        };
+        // The targets are looked up as those of the card that is being cast (CR 601.2c).
+        for id in [id, req.object] {
+            let memory = self.memories.get_mut_or_default(id);
+            memory.set_choice("chosenPlayer", ChoiceValue::Player(chooser));
+        }
+        Ok(chooser)
     }
 
     /// Fixes the facts that the spell `id` remembers, once its costs are paid.

@@ -181,6 +181,9 @@ wire_enum! {
         Trained => "TRAINED",
         /// CR 701.14a. The subject fought: one occurrence for each fighter.
         Fought => "FOUGHT",
+        /// The subject won a fight (CR 701.14a): it is still on the battlefield once the
+        /// state-based actions after the fight have been performed, and the other creature died.
+        WonFight => "WON_FIGHT",
         /// CR 702.100b. An evolve ability resolved and put a counter on the subject.
         Evolved => "EVOLVED",
         /// CR 701.57b. A player discovered (field `amount`: the number discovered for).
@@ -205,6 +208,9 @@ wire_enum! {
         EnteredAttacking => "ENTERED_ATTACKING",
         /// CR 701.16a. The subject investigated.
         Investigated => "INVESTIGATED",
+        /// CR 115.1, 115.7a. A player chose one or more targets for a spell or ability, as it was put
+        /// onto the stack or later. Once for each such choice, however many targets.
+        TargetsChosen => "TARGETS_CHOSEN",
         /// CR 701.71a. A player empowered their ally.
         EmpoweredAlly => "EMPOWERED_ALLY",
         /// CR 701.48a. A player learned.

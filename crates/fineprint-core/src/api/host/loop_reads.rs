@@ -568,6 +568,7 @@ impl Reads<'_> {
             | LayerModification::PtByObject { .. }
             | LayerModification::GrantScavengeAtManaCost
             | LayerModification::SetName(_)
+            | LayerModification::AddNames(_)
             | LayerModification::InsertNameSticker { .. }
             | LayerModification::SetSourceController
             | LayerModification::SwitchPt => false,
@@ -694,6 +695,7 @@ impl Reads<'_> {
             | PredicateAST::HasManaSymbol { .. }
             | PredicateAST::CouldProduce { .. }
             | PredicateAST::HasName { value: _ }
+            | PredicateAST::HasNameIn { names: _ }
             | PredicateAST::HasCardType { value: _ }
             | PredicateAST::HasSubtype { value: _ }
             | PredicateAST::HasSupertype { value: _ }
@@ -793,7 +795,9 @@ impl Reads<'_> {
                         | ObjectAttr::Loyalty
                         | ObjectAttr::Defense => false,
                         ObjectAttr::Counters(kind) => self.kind(kind),
-                        ObjectAttr::Attached(_) | ObjectAttr::KeywordSum(_) => true,
+                        ObjectAttr::Attached(_)
+                        | ObjectAttr::KeywordSum(_)
+                        | ObjectAttr::IsType(_) => true,
                     }
             }
             ValueExpressionAST::PlayerAttr { reference, attr } => {
@@ -856,7 +860,7 @@ impl Reads<'_> {
     fn cost(&self, c: &CostAST) -> bool {
         match c {
             CostAST::PayMana { mana: _ }
-            | CostAST::Waterbend { mana: _ }
+            | CostAST::Waterbend { .. }
             | CostAST::TapSource
             | CostAST::UntapSource
             | CostAST::ExertSource

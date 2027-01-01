@@ -5759,8 +5759,19 @@ fn req_ing_005_the_second_chosen_type_sets_a_land_type() {
     let size = json!([{"kind":"STATIC","abilityId":"test.size","effects":[{"type":"CHAR",
         "layer":"7a","isCDA":true,"affected":{"ref":"SELF"},
         "modification":{"op":"SET_BASE_PT","power":counts,"toughness":counts}}]}]);
-    let mut lines = [written(cast, &[]), written(size, &[])];
+    let mut lines = [written(cast, &[]), written(size.clone(), &[])];
     assert!(super::chosen::link(&mut lines).is_empty());
+    // CR 607.2d. So can one instruction, but not two of them.
+    let keeps = json!([{"kind":"TRIGGERED","abilityId":"test.keep","functionsIn":["BATTLEFIELD"],
+        "trigger":{"mode":"EVENT","event":{"kind":"ENTERS","subject":{"ref":"SELF"}}},
+        "effect":[{"op":"NATIVE_EFFECT","id":"native.choice.store","version":1,"params":{
+            "store":"chosenType","choice":{"chooser":{"ref":"CONTROLLER"},"kind":"CREATURE_TYPE",
+                "hidden":true,"max":{"LITERAL":1},"candidates":{"ENUM":["Human","Goblin"]}}}}]}]);
+    let store = || written(keeps.clone(), &["native.choice.store"]);
+    let mut lines = [store(), written(size.clone(), &[])];
+    assert!(super::chosen::link(&mut lines).is_empty());
+    let mut lines = [store(), store(), written(size, &[])];
+    assert_eq!(super::chosen::link(&mut lines), [2]);
 }
 
 /// REQ-ING-010. CR 107.3a. A line can have a mana ability and the least X of that ability.

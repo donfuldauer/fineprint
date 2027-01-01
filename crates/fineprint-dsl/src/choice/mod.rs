@@ -198,24 +198,26 @@ pub fn face_fits(
     }
 }
 
+/// Whether `p` tests only the card types and supertypes of a face, so that [`face_fits`] answers it.
+#[must_use]
+pub fn of_types(p: &crate::expr::PredicateAST) -> bool {
+    use crate::expr::{PredicateAST, WordRef};
+    match p {
+        PredicateAST::And(ps) | PredicateAST::Or(ps) => !ps.is_empty() && ps.iter().all(of_types),
+        PredicateAST::Not(p) => of_types(p),
+        PredicateAST::HasCardType { value } | PredicateAST::HasSupertype { value } => {
+            matches!(value, WordRef::Name(_))
+        }
+        _ => false,
+    }
+}
+
 impl ChoiceSpec {
     /// The restriction on a public card name (CR 201.4): tests of the card types and supertypes
     /// of the face with the name, which [`face_fits`] answers.
     #[must_use]
     pub fn card_name_type(&self) -> Option<&crate::expr::PredicateAST> {
-        use crate::expr::{ObjectSelectorAST, PredicateAST, SelectorFilter, WordRef};
-        fn of_types(p: &PredicateAST) -> bool {
-            match p {
-                PredicateAST::And(ps) | PredicateAST::Or(ps) => {
-                    !ps.is_empty() && ps.iter().all(of_types)
-                }
-                PredicateAST::Not(p) => of_types(p),
-                PredicateAST::HasCardType { value } | PredicateAST::HasSupertype { value } => {
-                    matches!(value, WordRef::Name(_))
-                }
-                _ => false,
-            }
-        }
+        use crate::expr::{ObjectSelectorAST, SelectorFilter};
         if self.kind != ChoiceKind::CardName {
             return None;
         }

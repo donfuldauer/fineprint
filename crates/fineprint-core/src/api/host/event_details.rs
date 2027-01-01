@@ -115,6 +115,12 @@ impl World {
                     .any(|e| matches!(e.outcome, Outcome::ZoneChange(m) if m.new == old && m.from != m.to))
         });
         set("putIntoHandThisTurn", truth(arrived));
+        // CR 702.132a. Whether another player spent mana to cast it, and who.
+        let helper = self.helper_of(id);
+        set("assisted", truth(helper.is_some()));
+        if let Some(helper) = helper {
+            set("helper", EventField::Player(helper));
+        }
     }
 
     /// CR 116.2a, 601.2a. The card in the zone from which it was played, as an object of its own.
@@ -633,7 +639,7 @@ pub(super) fn detail_fault(kind: EventKind, key: &str, value: &FilterValue) -> b
     let flag = matches!(value, FilterValue::Bool(_));
     let test = matches!(value, FilterValue::Predicate(_));
     match key {
-        "hasTargets" | "modal" | "putIntoHandThisTurn" => !flag || kind != K::Cast,
+        "hasTargets" | "modal" | "putIntoHandThisTurn" | "assisted" => !flag || kind != K::Cast,
         "soleTarget" => value != &FilterValue::Bool(true) || kind != K::BecameTarget,
         "foughtAlone" => !flag || kind != K::Dies,
         "lastOfRoll" => value != &FilterValue::Bool(true) || kind != K::RolledDie,
@@ -652,7 +658,11 @@ pub(super) fn detail_fault(kind: EventKind, key: &str, value: &FilterValue) -> b
             K::ZoneChange | K::LeavesBattlefield | K::Dies | K::Exiled | K::Discarded => !test,
             _ => true,
         },
+        super::triggers::CAUSED_BY_ENTRY => {
+            value != &FilterValue::Bool(true) || kind != K::Triggered
+        }
         "bySource" => !test || kind != K::BecameTarget,
+        crate::triggers::CHANGED_BY => !test || kind != K::TargetsChosen,
         "byKeyword" => !matches!(value, FilterValue::Name(_)) || kind != K::BecameTarget,
         "formerObject" => !test || kind != K::Enters,
         "playedCard" => !test || !matches!(kind, K::CardPlayed | K::Cast),

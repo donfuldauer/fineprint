@@ -489,7 +489,11 @@ impl<'a> Builder<'a> {
         };
         let (power, toughness) = pt(c);
         let (base_power, base_toughness) = base.as_ref().map_or((None, None), pt);
-        let names: Vec<&str> = c.names.iter().map(String::as_str).collect();
+        // An object with the names of many cards is still shown under its own.
+        let own = |name: &&String| {
+            c.names.len() <= 2 || base.as_ref().is_none_or(|base| base.names.contains(*name))
+        };
+        let names: Vec<&str> = c.names.iter().filter(own).map(String::as_str).collect();
         Some(EvaluatedCharacteristicsView {
             name: (!names.is_empty()).then(|| names.join(" // ")),
             mana_cost: c.mana_cost.as_ref().map(ToString::to_string),

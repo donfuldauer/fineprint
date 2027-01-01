@@ -576,7 +576,7 @@ impl CostHost for Fake {
             .unwrap_or(0)
     }
 
-    fn waterbend_tappers(&self, player: PlayerId) -> Vec<ObjectId> {
+    fn waterbend_tappers(&self, player: PlayerId, _creatures: bool) -> Vec<ObjectId> {
         self.objects
             .iter()
             .filter(|(_, o)| {

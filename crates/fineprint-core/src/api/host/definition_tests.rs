@@ -130,6 +130,8 @@ impl Match {
             count: if i == last { 12 } else { 1 },
         });
         let deck = DeckSubmission {
+            leader_colors: Default::default(),
+            card_colors: Default::default(),
             sticker_sheets: Vec::new(),
             command_zone: vec![],
             main: main.collect(),
@@ -1285,6 +1287,8 @@ fn req_api_002_wrong_secret_names_are_asked_again() {
     c.format.deck.max_copies = 60;
     c.format.card_policy.on_unsupported = PolicyAction::Warn;
     let deck = DeckSubmission {
+        leader_colors: Default::default(),
+        card_colors: Default::default(),
         sticker_sheets: Vec::new(),
         command_zone: vec![],
         main: vec![entry("test.filler", 15)],
@@ -1342,6 +1346,8 @@ fn req_api_002_match_begins_with_too_few_secret_names() {
         c.format.deck.max_copies = 60;
         c.format.card_policy.on_unsupported = PolicyAction::Warn;
         let deck = |agendas| DeckSubmission {
+            leader_colors: Default::default(),
+            card_colors: Default::default(),
             sticker_sheets: Vec::new(),
             command_zone: vec![],
             main: vec![entry("test.filler", 15)],

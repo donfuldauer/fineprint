@@ -118,6 +118,8 @@ impl Bench {
         c.starting_player = Some(P1);
         c.decks = vec![
             DeckSubmission {
+                leader_colors: Default::default(),
+                card_colors: Default::default(),
                 sticker_sheets: Vec::new(),
                 command_zone: vec![],
                 main: vec![DeckEntry {

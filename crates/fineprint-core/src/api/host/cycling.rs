@@ -24,6 +24,9 @@ pub(super) struct Cycling {
 
 crate::rename::rename_ids!(Cycling { ability, discarding, cycled } keep {});
 
+/// Marks a cycling ability on the stack in its memory.
+pub(super) const BY_CYCLING: &str = "activation.cycling";
+
 /// Whether `a` is a "when you cycle this card" ability.
 pub(super) fn on_cycling_self(a: &TriggeredAbilityAST) -> bool {
     matches!(&a.trigger, Trigger::Event(m) if m.kind == EventKind::Cycled
@@ -105,6 +108,15 @@ impl World {
         }
         self.play.cycling.cycled = None;
         Ok(())
+    }
+
+    /// CR 702.29a, 400.7j. The card whose cycling ability is resolving: what its discard made of it,
+    /// in a public zone, or else as it last was in the hand.
+    pub(super) fn resolving_cycled_card(&self) -> Option<ObjectId> {
+        let id = self.play.hooks.resolving?;
+        self.memories.get(id)?.choice(BY_CYCLING)?;
+        let source = self.play.stack.iter().find(|e| e.id == id)?.source?;
+        Some(self.public_successor(source).unwrap_or(source))
     }
 
     /// CR 400.2. Whether `id` is a card in a library: no request may name it (REQ-CORE-004).

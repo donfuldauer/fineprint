@@ -178,8 +178,30 @@ pub(super) fn payment_demand(cost: &ManaComponent, purpose: &SpendPurpose) -> Op
         }
         demand[GENERIC] = generic;
     }
+    // Only so many symbols of each kind, those of the mana cost of the spell.
+    for (at, letter) in "WUBRGC".char_indices() {
+        let tags = purpose.tags.iter();
+        let free = tags
+            .filter_map(|tag| {
+                tag.strip_prefix(FREE_SYMBOLS)?
+                    .strip_prefix(letter)?
+                    .parse()
+                    .ok()
+            })
+            .max()
+            .unwrap_or(0);
+        if let Some(symbol) = demand.get_mut(at) {
+            let moved = free.min(*symbol);
+            *symbol -= moved;
+            demand[GENERIC] = demand[GENERIC].checked_add(moved)?;
+        }
+    }
     Some(demand)
 }
+
+/// CR 609.4b. The start of a tag that lets mana of any type pay for some symbols of one kind: the
+/// letter of the symbol and their number follow.
+pub(crate) const FREE_SYMBOLS: &str = "spend-as:any-type-for:";
 
 /// The most ways to divide the colored symbols among the types that can pay for them.
 const MAX_RECOLORED: usize = 4096;

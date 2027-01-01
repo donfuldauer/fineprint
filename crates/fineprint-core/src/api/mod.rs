@@ -49,7 +49,7 @@ pub mod artifact;
 mod domain;
 mod engine;
 mod host;
-pub(crate) use host::smoke::SpellTrial;
+pub(crate) use host::smoke::{SpellTrial, TrialRun};
 #[cfg_attr(not(test), allow(unused_imports))]
 pub(crate) use host::{
     TURN_DEEDS, check_chosen_x, check_cost_sizes, check_event_subjects, check_inline_tokens,

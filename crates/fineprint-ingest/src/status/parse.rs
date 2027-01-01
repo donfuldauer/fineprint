@@ -8,10 +8,11 @@ use super::*;
 use crate::layout::TokenKind;
 use crate::{
     layout::{LayoutOutcome, map_layout},
-    tokenize::AbilityKind,
+    tokenize::{AbilityKind, TokenizedAbility},
 };
 use fineprint_dsl::card::{
-    CardFaceDSL, DSL_VERSION, LayoutBehavior, Legality, TextTokenStream, ValueExpressionAST,
+    AbilityAST, CardFaceDSL, DSL_VERSION, LayoutBehavior, Legality, TextTokenStream,
+    ValueExpressionAST,
 };
 use std::collections::BTreeSet;
 
@@ -161,6 +162,27 @@ pub(super) fn attach_meld_result(
     };
 }
 
+fn token_count(line: &TokenizedAbility) -> Result<u32, String> {
+    let mut count = line.body.tokens.len();
+    if let AbilityKind::Modal { modes } = &line.kind {
+        count += modes.iter().map(|m| m.tokens.len()).sum::<usize>();
+    }
+    u32::try_from(count).map_err(|_| "excess tokens".into())
+}
+
+/// The ability with its text span `by` tokens further up, where lines before it were left out.
+fn moved_up(ability: &AbilityAST, by: u32) -> Result<AbilityAST, String> {
+    let Some((start, end)) = ability.base().text_span.filter(|_| by > 0) else {
+        return Ok(ability.clone());
+    };
+    let (Some(start), Some(end)) = (start.checked_sub(by), end.checked_sub(by)) else {
+        return Err("text span before the text".into());
+    };
+    let mut value = serde_json::to_value(ability).map_err(|e| e.to_string())?;
+    value["textSpan"] = serde_json::json!([start, end]);
+    serde_json::from_value(value).map_err(|e| e.to_string())
+}
+
 pub(super) fn candidate(
     record: &NormalizedCardRecord,
     meld_ids: &MeldIds<'_>,
@@ -193,7 +215,13 @@ pub(super) fn candidate(
         if text.truncated || !text.sections.is_empty() {
             gaps.push(format!("face {i}: truncated or structured text"));
         }
+        let mut left_out = 0;
         for (a, (line, output)) in text.abilities.iter().zip(&parsed.abilities[i]).enumerate() {
+            // CR 207.2a. Reminder text is no part of the definition's text, also over several lines.
+            if output.reads_reminder(line) {
+                left_out += token_count(line)?;
+                continue;
+            }
             let start = tokens.len();
             tokens.extend_from_slice(line.body.tokens.tokens());
             if let AbilityKind::Modal { modes } = &line.kind {
@@ -216,7 +244,9 @@ pub(super) fn candidate(
                 gaps.push(format!("f{i}a{a}: unsupported operations"));
             }
             let first = abilities.len();
-            abilities.extend_from_slice(&output.ast);
+            for ability in &output.ast {
+                abilities.push(moved_up(ability, left_out)?);
+            }
             // CR 901.7, 902.5, 904.8. Supplementary cards function from
             // the command zone instead of the ordinary permanent default.
             if mapping.token_kind == Some(TokenKind::Emblem)
@@ -229,7 +259,7 @@ pub(super) fn candidate(
                         | LayoutBehavior::Dungeon
                 )
             {
-                use fineprint_dsl::{card::AbilityAST, expr::Zone};
+                use fineprint_dsl::expr::Zone;
                 for ability in &mut abilities[first..] {
                     if let AbilityAST::Triggered(trigger) = ability
                         && trigger.base.functions_in.as_deref() == Some(&[Zone::Battlefield])

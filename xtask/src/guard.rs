@@ -712,12 +712,11 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("layers/post/rules.rs", "procedure") => true,
         ("api/host/extra_turns.rs", "skips_step" | "skips_by_choice") => kind == "Skip",
         // Deck construction (CR 100.2a), which no match reads.
-        ("format/validate.rs", "stated_copy_limit" | "stated_identity_exceptions") => {
-            kind == "ZoneRule"
-        }
+        ("format/validate.rs", "stated_copy_limit" | "deck_rule") => kind == "ZoneRule",
         ("api/host/rules.rs", "night_banned" | "counters_locked" | "note_locked_counters") => {
             kind == "Prohibition"
         }
+        ("api/host/rules.rs", "color_word_rule") => kind == "ZoneRule",
         ("api/host/rules.rs", "exile_found_cards" | "note_exiled" | "more_copies") => {
             kind == "ZoneRule"
         }
@@ -859,6 +858,8 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("combat/attack.rs", "company_fault") => {
             matches!(kind, "AttackRestriction" | "BlockRestriction")
         }
+        // Whether chance decides instead of a declaration, by its member.
+        ("combat/block.rs", "piles_at_random") => kind == "BlockRequirement",
         ("combat/block.rs", "new") => matches!(
             kind,
             "Evasion" | "BlockRestriction" | "BlockRequirement" | "BlockCost" | "BlockCapacity"
@@ -903,7 +904,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/combat.rs", "register_stack_prohibitions") => kind == "Prohibition",
         ("api/host/instructions.rs", "attachment_rules_allow") => kind == "SbaRule",
         // All helpers construct CostStages before the cost is locked.
-        ("api/host/payments.rs", "spell_stages") => {
+        ("api/host/payments.rs", "spell_stages" | "priced_stages") => {
             matches!(
                 kind,
                 "CostIncrease" | "CostReduction" | "CostMinimum" | "CostSet" | "AltCostGrant"
@@ -1033,7 +1034,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
                 "ZoneRule" | "PaymentMethod" | "TimingPermission" | "AltCostGrant"
             )
         }
-        ("api/host/cast_facts.rs", "is_fact" | "is_choice")
+        ("api/host/cast_facts.rs", "is_fact" | "is_choice" | "outlasts")
         | (
             "api/host/cast_grants.rs",
             "cost_grants" | "end_next_cast_triggers" | "cast_grant_fault",
@@ -1162,6 +1163,8 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
                 | "CastPermission"
                 | "ZoneRule"
         ),
+        // Permissions about the mana cost of one spell, by their member.
+        ("api/host/cost_laws.rs", "one_spell_permissions") => kind == "ManaRule",
         ("api/host/cost_laws.rs", "cost_ban_fault" | "cost_banned_for" | "copy_banned") => {
             kind == "Prohibition"
         }
