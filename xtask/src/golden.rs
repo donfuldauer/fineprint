@@ -104,6 +104,7 @@ fn corpus(out: &Path) -> Result<(), String> {
     }
     let deck = DeckSubmission {
         leader_colors: Default::default(),
+        card_colors: Default::default(),
         sticker_sheets: Vec::new(),
         command_zone: Vec::new(),
         main,

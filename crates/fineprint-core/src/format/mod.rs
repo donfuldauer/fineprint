@@ -66,7 +66,8 @@ pub use validate::{
     validate_deck,
 };
 pub(crate) use validate::{
-    chooses_leader_color, lifts_deck_size, printed_mana_value, stated_color_choice,
-    stated_copy_limit, stated_identity_exceptions,
+    chooses_deck_colors, chooses_leader_color, lifts_deck_size, printed_mana_value,
+    stated_color_choice, stated_copy_limit, stated_identity_exceptions,
 };
+pub(crate) mod deck_colors;
 pub(crate) mod leave;

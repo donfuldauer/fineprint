@@ -514,6 +514,7 @@ pub(super) fn child_world(parent: &World, seed: u64) -> Result<World, ApiError> 
         }
         decks.push(DeckSubmission {
             leader_colors: Default::default(),
+            card_colors: Default::default(),
             main,
             sticker_sheets: Vec::new(),
             command_zone: vec![],
@@ -623,11 +624,17 @@ impl Session {
             // `validate_deck` has refused a submission without sound colors.
             let colors =
                 crate::format::chosen_colors(deck, &|id| origin.cards.get(id)).unwrap_or_default();
+            let circled = crate::format::deck_colors::chosen(deck, &|id| origin.cards.get(id))
+                .unwrap_or_default();
             for entry in &deck.main {
                 let def = origin
                     .cards
                     .get(&entry.card_def_id)
                     .ok_or_else(|| ApiError::UnknownCard(entry.card_def_id.clone()))?;
+                let def = &match circled.get(&entry.card_def_id) {
+                    Some(mask) => crate::format::deck_colors::with_colors(def, *mask),
+                    None => def.clone(),
+                };
                 for copy in 0..entry.count {
                     let card = game.issue_card_id().map_err(internal)?;
                     defs.insert(card, def.clone());

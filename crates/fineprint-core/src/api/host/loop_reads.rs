@@ -695,6 +695,7 @@ impl Reads<'_> {
             | PredicateAST::HasManaSymbol { .. }
             | PredicateAST::CouldProduce { .. }
             | PredicateAST::HasName { value: _ }
+            | PredicateAST::HasNameIn { names: _ }
             | PredicateAST::HasCardType { value: _ }
             | PredicateAST::HasSubtype { value: _ }
             | PredicateAST::HasSupertype { value: _ }

@@ -352,6 +352,7 @@ impl World {
             cast,
             sacrificed,
             died,
+            fights,
             entered,
             entered_last,
             assailants,
@@ -512,6 +513,9 @@ impl World {
         );
         if !chronicle.is_empty() {
             put("chronicle", chronicle);
+        }
+        if !fights.is_empty() {
+            put("fights", fights);
         }
         if !block_pairs.is_empty() {
             put("block_pairs", block_pairs);

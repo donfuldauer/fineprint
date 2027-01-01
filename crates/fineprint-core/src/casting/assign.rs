@@ -506,7 +506,8 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
         }
         PredicateAST::TextTokenMatch { .. }
         | PredicateAST::HasManaSymbol { .. }
-        | PredicateAST::HasName { .. } => Some(Layer::L3),
+        | PredicateAST::HasName { .. }
+        | PredicateAST::HasNameIn { .. } => Some(Layer::L3),
         PredicateAST::ManaValue { value, .. } => fixed(value).then_some(Layer::L3),
         PredicateAST::HasAdventure
         | PredicateAST::IsDoubleFaced

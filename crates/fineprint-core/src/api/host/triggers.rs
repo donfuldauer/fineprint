@@ -3834,6 +3834,31 @@ impl World {
         Ok(())
     }
 
+    /// The state-based actions after a fight have been performed: a creature that is still on the
+    /// battlefield has won against one that died. What waits once for a fight to be won waits no
+    /// longer, because only the fight that it was made for can be meant.
+    fn settle_fights(&mut self) -> Result<(), Interrupt> {
+        use fineprint_dsl::ability::EventKind;
+        let fights = std::mem::take(&mut self.play.fights);
+        let mut won = Vec::new();
+        for (a, b) in fights {
+            for (winner, loser) in [(a, b), (b, a)] {
+                if self.play.died.iter().any(|o| o.id == loser)
+                    && self.permanents.get(winner).is_some()
+                    && let Some(player) =
+                        crate::interp::InterpEnv::object(self, winner).and_then(|o| o.controller)
+                {
+                    won.push((player, Some(winner)));
+                }
+            }
+        }
+        if !won.is_empty() {
+            crate::effects::EffectHost::note_deeds(self, EventKind::WonFight, &won)?;
+        }
+        (self.play.hooks.flow.delayed).cancel_waiting_for(EventKind::WonFight);
+        Ok(())
+    }
+
     pub(super) fn stack_waiting(
         &mut self,
         apnap: &[PlayerId],
@@ -3846,6 +3871,7 @@ impl World {
             self.observe_batches(&self.clone())?;
             self.place_entry_lore(choices)?;
         }
+        self.settle_fights()?;
         self.check_state_triggers()?;
         if self.play.waiting.is_empty() && self.play.inherent.is_empty() {
             return Ok(TriggerPlacement::default());

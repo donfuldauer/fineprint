@@ -1662,6 +1662,7 @@ pub fn tiny_format(policy: TimeoutPolicy) -> FormatConfig {
 pub fn deck(list: &[(String, u32)]) -> DeckSubmission {
     DeckSubmission {
         leader_colors: Default::default(),
+        card_colors: Default::default(),
         sticker_sheets: Vec::new(),
         command_zone: Vec::new(),
         main: list

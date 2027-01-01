@@ -103,6 +103,12 @@ pub(crate) fn chooses_leader_color(rule: &fineprint_dsl::ability::RuleModificati
     deck_rule(rule, "LEADER_COLOR") && rule.params.get("choose").is_some_and(|n| n == "ONE")
 }
 
+/// Whether the rule `rule` of a card has its owner choose two colors as the deck is made: a
+/// `ZONE_RULE` with the action `DECK_COLORS` and `choose: "TWO"`.
+pub(crate) fn chooses_deck_colors(rule: &fineprint_dsl::ability::RuleModification) -> bool {
+    deck_rule(rule, "DECK_COLORS") && rule.params.get("choose").is_some_and(|n| n == "TWO")
+}
+
 /// The mana value that the cost printed on `face` has off the stack (CR 202.3).
 pub(crate) fn printed_mana_value(face: &fineprint_dsl::card::CardFaceDSL) -> i64 {
     let subject = crate::objects::ManaValueSubject::Plain {
@@ -207,6 +213,11 @@ pub struct DeckSubmission {
     /// definition id. Without an entry, the color that the deck needs is chosen.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub leader_colors: BTreeMap<String, String>,
+    /// The two color words chosen for each card that asks for them as the deck is made, by its card
+    /// definition id, for all its copies. Without an entry, those that the other cards of the deck
+    /// need most are chosen.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub card_colors: BTreeMap<String, Vec<String>>,
     /// Main deck.
     pub main: Vec<DeckEntry>,
     /// Sideboard.
@@ -438,6 +449,14 @@ pub fn validate_deck(
             IssueSeverity::Error,
             None,
             "invalid command zone or color identity".into(),
+        ));
+    }
+    if super::deck_colors::chosen(deck, &|id| catalog.definition(id)).is_none() {
+        all.push(issue(
+            DeckIssueCode::NotLegal,
+            IssueSeverity::Error,
+            None,
+            "card colors: two different color words for a card that asks for them".into(),
         ));
     }
     // Step 1.

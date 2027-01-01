@@ -2767,6 +2767,11 @@ impl EffectHost for World {
         deeds: &[(PlayerId, Option<ObjectId>)],
     ) -> Result<(), Interrupt> {
         if kind == fineprint_dsl::ability::EventKind::Fought
+            && let [(_, Some(a)), (_, Some(b))] = deeds
+        {
+            self.play.fights.insert((*a, *b));
+        }
+        if kind == fineprint_dsl::ability::EventKind::Fought
             && self.uses_turn_fact("foughtThisTurn")
         {
             let fighters = deeds.iter().filter_map(|&(_, object)| object);

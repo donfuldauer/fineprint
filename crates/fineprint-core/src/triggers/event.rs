@@ -253,6 +253,7 @@ pub(crate) fn subject_shape(kind: EventKind) -> SubjectShape {
         | K::Trained
         | K::Evolved
         | K::Fought
+        | K::WonFight
         | K::Blight
         | K::Mutated
         | K::ChaosEnsues

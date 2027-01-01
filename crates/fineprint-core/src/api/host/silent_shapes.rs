@@ -233,6 +233,10 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
         let sound = crate::format::chooses_leader_color(rule);
         return (!sound).then(|| "LEADER_COLOR: a ZONE_RULE with choose ONE only".into());
     }
+    if param("action").is_some_and(|a| a == "DECK_COLORS") {
+        let sound = crate::format::chooses_deck_colors(rule);
+        return (!sound).then(|| "DECK_COLORS: a ZONE_RULE with choose TWO only".into());
+    }
     if let Some(why) = combat_number_fault(rule) {
         return Some(why);
     }

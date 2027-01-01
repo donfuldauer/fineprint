@@ -474,6 +474,7 @@ fn supported(p: &PredicateAST) -> bool {
         | P::HasKeyword { .. }
         | P::HasManaSymbol { .. }
         | P::HasName { .. }
+        | P::HasNameIn { .. }
         | P::HasCardType { .. }
         | P::HasSubtype { .. }
         | P::HasSupertype { .. }
@@ -3802,7 +3803,8 @@ fn exiled_card(p: &PredicateAST) -> bool {
         | P::HasSubtype { .. }
         | P::HasSupertype { .. }
         | P::HasColor { .. }
-        | P::HasName { .. } => true,
+        | P::HasName { .. }
+        | P::HasNameIn { .. } => true,
         P::OwnedBy { .. } => supported(p),
         _ => false,
     }
@@ -4330,6 +4332,7 @@ impl CountedTypes {
                 | PredicateAST::OwnedBy { .. }
                 | PredicateAST::IsToken
                 | PredicateAST::HasName { .. }
+                | PredicateAST::HasNameIn { .. }
                 | PredicateAST::SameAs {
                     reference: ReferenceAST::SelfRef,
                 } => supported(p),
@@ -4338,6 +4341,7 @@ impl CountedTypes {
             PredicateAST::IsToken
             | PredicateAST::IsPermanent
             | PredicateAST::HasName { .. }
+            | PredicateAST::HasNameIn { .. }
             | PredicateAST::Tapped
             | PredicateAST::Untapped
             | PredicateAST::SameAs {
