@@ -42,7 +42,9 @@ async function until(page, done) {
     const now = await state(page);
     if (done(now)) return now;
     if (seen.at(-1) !== JSON.stringify(now)) seen.push(JSON.stringify(now));
-    if (now.state === "handoff") await button(page, /Show my cards/).click();
+    // The cover may be gone already while the page still says so.
+    const cover = button(page, /Show my cards/);
+    if (now.state === "handoff" && await cover.isVisible()) await cover.click({ timeout: 5000 }).catch(() => {});
     // Discarding has no suggested answer, so the first card goes.
     if (now.choice === "SELECT_OBJECTS_FROM_ZONE") await page.locator(".lx-decision .cards button").first().click();
     if (now.state === "human") await page.keyboard.press("Space");

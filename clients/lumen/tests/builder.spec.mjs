@@ -169,10 +169,14 @@ test("REQ-FMT-001: one long wall with filters, inspection and leader selection",
 test("REQ-FMT-001: findings name their card, and an unfinished deck is saved but not played", async ({ page }) => {
   const builder = await open(page);
   // A fifth copy breaks a rule, and the finding opens the card. Of basic lands any number is legal.
+  await expect(builder.locator(".db-status")).toContainText("Ready to play");
+  await builder.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).filter((a) => a.effect.getTiming().iterations < 9).map((a) => a.finished)));
+  const top = () => zone(builder, /^Main deck/).boundingBox().then((box) => box.y), before = await top();
   const limited = pack.decks[0].deck.main.map((row) => pack.cards[row.cardDefId]).find((c) => !c.typeLine.startsWith("Basic ")).name;
   await builder.getByRole("searchbox").fill(limited);
   for (let i = 0; i < 4; i++) await button(builder, "Add " + limited + " to the main deck").click();
   await expect(builder.locator(".db-status")).toContainText("Not ready to play");
+  expect(await top(), "the rows stay under the pointer").toBe(before);
   await builder.getByText(/^Show what was found/).click();
   const finding = builder.locator(".db-finding").filter({ hasText: limited });
   await button(finding.first(), "Read " + limited).click();
