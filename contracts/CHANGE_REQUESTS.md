@@ -6655,5 +6655,7 @@ Change:
 - **Costs and mana:** WATERBEND `creaturesOnly`; `manaCostOf` `$costExiled`; `$declared` in costs to attack or block; PAY_LIFE_FOR_COLOR for mana abilities and increases; SPEND_AS `oneSpell`; payment method `assist`.
 - **Rules:** ZONE_RULE OUTLASTS_SOURCE, DECK_SIZE, LEADER_COLOR, COLOR_WORDS; DECK_IDENTITY `oneColor`; CHOOSE_AT_CAST `OPPONENT_MODES`; BLOCK_REQUIREMENT `randomPiles`; `source_player` of a resolved TARGETING_RULE; layer 3 ADD_CARD_NAMES; ACTIVATED on the STACK for any player.
 - **Effects and values:** COPY_ENTRY `untilFaceDown`; `grants` of `native.permanent.become_copy`; FOLLOW_MOVE with `native.copy.cast_copy_of_card`; `native.spell.counter_if_destroys`, `native.spell.delay`, `native.spell.put_back`; ATTR IS_TYPE; BOUND players fixed in given abilities.
-- **Decks:** `DeckSubmission.leaderColors` is optional; without it the submission keeps its form.
+- **Digital:** keyword PRISMATIC; DUPLICATE `randomPerPlayer`; conjure zone EXILE_FACE_DOWN.
+- **Names, fights and control:** HAS_NAME `names` (1 to 1000, sorted, distinct); event WON_FIGHT; `native.control.play_card`; `native.spell.cast_face_down`. Control of a player can last for the resolution of a spell, with its own encoding tag.
+- **Decks:** `DeckSubmission.leaderColors` and `cardColors` (ZONE_RULE DECK_COLORS) are optional; without them the submission keeps its form.
 - **Reason:** the last card lines that no reader and no written definition could express. Definitions without these shapes keep their form and hash.
