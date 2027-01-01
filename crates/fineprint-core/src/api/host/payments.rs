@@ -4418,24 +4418,30 @@ impl World {
                 && !prove
                 && plans.peek().is_some_and(|plan| {
                     plan.activations.iter().all(|item| {
-                        if own_only && item.source == req.object {
+                        let ability = self.activation(item.source, &item.ability_id);
+                        // Another source that is only tapped leaves the ability's source alone.
+                        if own_only
+                            && (item.source == req.object
+                                || !ability.as_ref().is_some_and(|ability| {
+                                    ability.cost.iter().all(|c| *c == CostAST::TapSource)
+                                }))
+                        {
                             return false;
                         }
-                        self.activation(item.source, &item.ability_id)
-                            .is_none_or(|ability| {
-                                !ability.cost.iter().any(|c| {
-                                    matches!(
-                                        c,
-                                        CostAST::PayMana { .. }
-                                            | CostAST::PayLife { .. }
-                                            | CostAST::Discard { .. }
-                                            | CostAST::Sacrifice {
-                                                selector: ObjectSelectorAST::Filter(_),
-                                                ..
-                                            }
-                                    )
-                                })
+                        ability.is_none_or(|ability| {
+                            !ability.cost.iter().any(|c| {
+                                matches!(
+                                    c,
+                                    CostAST::PayMana { .. }
+                                        | CostAST::PayLife { .. }
+                                        | CostAST::Discard { .. }
+                                        | CostAST::Sacrifice {
+                                            selector: ObjectSelectorAST::Filter(_),
+                                            ..
+                                        }
+                                )
                             })
+                        })
                     })
                 })
             {

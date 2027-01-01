@@ -749,11 +749,11 @@ pub(crate) fn auto_taps_on<'a, S: PayState>(
     );
     let initial = state.available_mana_abilities(player);
     // `from` after the activation `a`, if that can be made.
-    let activate = move |from: &S, a: &AutoTapActivation| {
+    let activate = move |from: &S, now: &[(ObjectId, String)], a: &AutoTapActivation| {
         let offered = |(id, name): &(ObjectId, String)| *id == a.source && *name == a.ability_id;
         if !initial.iter().any(offered)
             || output_max(state.mana_output_count(player, a.source, &a.ability_id)).is_none()
-            || !from.available_mana_abilities(player).iter().any(offered)
+            || !now.iter().any(offered)
         {
             return None;
         }
@@ -768,6 +768,8 @@ pub(crate) fn auto_taps_on<'a, S: PayState>(
     };
     // Activating takes time and many solutions begin alike: the state after each beginning.
     let mut reached = BTreeMap::<Vec<(usize, usize)>, Option<S>>::new();
+    // The abilities that each of them offers.
+    let mut offers = BTreeMap::<Vec<(usize, usize)>, Vec<(ObjectId, String)>>::new();
     candidates.into_iter().filter(move |solution| {
         let mut made = Vec::new();
         for a in &solution.activations {
@@ -778,7 +780,10 @@ pub(crate) fn auto_taps_on<'a, S: PayState>(
             let mut next = made.clone();
             next.push((a.index, a.output));
             if !reached.contains_key(&next) {
-                let after = activate(from, a);
+                let now = offers
+                    .entry(made.clone())
+                    .or_insert_with(|| from.available_mana_abilities(player));
+                let after = activate(from, now, a);
                 reached.insert(next.clone(), after);
             }
             made = next;

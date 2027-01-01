@@ -20810,3 +20810,18 @@ ability makes one.
 at every grant of priority, for seconds in all. If more than 32 ways failed, the ability was even
 offered, although it couldn't be paid for.
 **Alternatives:** Looking at fewer ways (misses payments that work).
+
+## Evaluated permanents and rules are kept while a world is only read
+
+**Decision:** While the engine lists a player's options, rules in force, mana sources or trigger
+registrations, the world doesn't change. For that time `LiveMemo` keeps the evaluated permanents
+and the rules in force. It is emptied at the end, a cloned world starts without it, and it is never
+compared, encoded or hashed. In tests, each kept value is compared with a fresh evaluation.
+**Decision:** Whether cards in graveyards lose their abilities is only looked up in the rules in
+force when a card of the match or an effect could cause it.
+**Decision:** If nothing but the source pays an ability's cost besides mana (tap, sacrifice or
+loyalty) and it can do so now, simple mana from other sources needs no trial on a copy.
+**Rationale:** The same evaluation was repeated for every permanent and every option, which took
+seconds per answer with many permanents.
+**Alternatives:** Keeping the values across changes (each change of the world would have to say
+what it makes out of date).

@@ -66,6 +66,13 @@ pub(super) fn entry_ban_fault(rule: &RuleModification) -> Option<String> {
 impl World {
     /// CR 101.2. The batch without the exiles that what is resolving can't cause.
     fn without_banned_exiles(&self, batch: EventBatch) -> Result<EventBatch, Interrupt> {
+        let exiles = |e: &GameEvent| {
+            matches!(e, GameEvent::ZoneChange { object, request, .. }
+                if request.to == ZoneKind::Exile && self.permanents.get(*object).is_some())
+        };
+        if !batch.events().iter().any(|e| exiles(e.event())) {
+            return Ok(batch);
+        }
         let rules = self.live_rules()?;
         let bans = rules.entries(RuleKind::Prohibition);
         if !bans.iter().any(|e| e.action() == Some("EXILE")) {
