@@ -1033,7 +1033,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
                 "ZoneRule" | "PaymentMethod" | "TimingPermission" | "AltCostGrant"
             )
         }
-        ("api/host/cast_facts.rs", "is_fact" | "is_choice")
+        ("api/host/cast_facts.rs", "is_fact" | "is_choice" | "outlasts")
         | (
             "api/host/cast_grants.rs",
             "cost_grants" | "end_next_cast_triggers" | "cast_grant_fault",

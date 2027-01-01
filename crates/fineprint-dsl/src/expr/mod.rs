@@ -1006,6 +1006,9 @@ pub enum ObjectAttr {
     Attached(String),
     /// `{"KEYWORD_SUM": keyword}`: the sum of the numbers `n` of all its abilities of that keyword.
     KeywordSum(String),
+    /// `{"IS_TYPE": card type}`: 1 if the object has that card type, else 0. For an object that has
+    /// left, as it last was.
+    IsType(String),
 }
 
 /// A property of a player read by `PLAYER_ATTR` (REQ-DSL-003).
@@ -2391,6 +2394,7 @@ impl FromJson for ObjectAttr {
             ("COUNTERS", kind) => Ok(ObjectAttr::Counters(free_str(kind, "COUNTERS")?)),
             ("ATTACHED", kind) => Ok(ObjectAttr::Attached(free_str(kind, "ATTACHED")?)),
             ("KEYWORD_SUM", id) => Ok(ObjectAttr::KeywordSum(free_str(id, "KEYWORD_SUM")?)),
+            ("IS_TYPE", kind) => Ok(ObjectAttr::IsType(free_str(kind, "IS_TYPE")?)),
             (other, _) => Err(format!("unknown object attr {other:?}")),
         }
     }
@@ -2422,6 +2426,10 @@ impl Serialize for ObjectAttr {
             ObjectAttr::KeywordSum(id) => {
                 ser_check(check_free_str(id, "KEYWORD_SUM"))?;
                 return tagged(s, "KEYWORD_SUM", id);
+            }
+            ObjectAttr::IsType(kind) => {
+                ser_check(check_free_str(kind, "IS_TYPE"))?;
+                return tagged(s, "IS_TYPE", kind);
             }
         };
         s.serialize_str(name)

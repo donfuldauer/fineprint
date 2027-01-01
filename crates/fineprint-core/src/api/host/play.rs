@@ -21,7 +21,7 @@ use crate::casting::{
 };
 use crate::layers::{CostStages, RuleEntry, RuleSet};
 use crate::mana::{ManaPool, ManaType, ManaUnit};
-use crate::resolve::StackEntry;
+use crate::resolve::{EntryKind, StackEntry};
 use crate::triggers::PendingTrigger;
 use crate::txn::Transactions;
 use fineprint_dsl::ability::{
@@ -29,7 +29,7 @@ use fineprint_dsl::ability::{
     TargetSlotAST, TriggeredAbilityAST,
 };
 use fineprint_dsl::card::CardFaceDSL;
-use fineprint_dsl::expr::Zone;
+use fineprint_dsl::expr::{ObjectSelectorAST, PredicateAST, ReferenceAST, Zone};
 use fineprint_dsl::mana::ManaCostDSL;
 
 // CR-128. The zone is always the battlefield. Reuse the LKI encoding
@@ -1047,6 +1047,13 @@ impl Play {
     }
 }
 
+/// CR 107.3b. `cost` without its X. `None` if there is nothing that could be paid.
+fn without_x(cost: &ManaCostDSL) -> Option<ManaCostDSL> {
+    let fixed = cost.symbols().iter().copied();
+    let fixed = fixed.filter(|s| !matches!(s, fineprint_dsl::mana::ManaSymbol::Variable(_)));
+    ManaCostDSL::new(fixed.collect()).ok()
+}
+
 /// Where a trigger came from (CR-098). The ability id tells the sourceless ones apart.
 fn put_origin(trigger: &PendingTrigger, out: &mut Vec<u8>) {
     use crate::triggers::TriggerOrigin;
@@ -1447,6 +1454,60 @@ impl World {
         }
     }
 
+    /// CR 112.2. Who controls the spell `id` on the stack.
+    pub(super) fn spell_controller(&self, id: ObjectId) -> Option<PlayerId> {
+        let spell = self.play.stack.iter().find(|e| e.id == id)?;
+        matches!(spell.kind, EntryKind::Spell(_)).then_some(spell.controller)
+    }
+
+    /// CR 118.6, 601.2b. The costs of an ability "exile a card and pay its mana cost" that `player`
+    /// can choose from: the exile of a card with each name, together with its mana cost.
+    fn exile_and_pay(&self, player: PlayerId, id: ObjectId, cost: &[CostAST]) -> Vec<CostAST> {
+        use fineprint_dsl::expr::{SelectorFilter, ValueExpressionAST, WordRef};
+        let ctx = self.linked_context(player, id);
+        let Some((selector, test)) = cost.iter().find_map(|c| match c {
+            CostAST::ExileFromZone {
+                zone: Zone::Graveyard,
+                selector: ObjectSelectorAST::Filter(filter),
+                ..
+            } => Some((filter, filter.predicate.as_deref()?)),
+            _ => None,
+        }) else {
+            return vec![];
+        };
+        let mut prices = BTreeMap::new();
+        for card in self.zones.contents(ZoneId::Graveyard(player)) {
+            let Some(view) = crate::interp::InterpEnv::object(self, card) else {
+                continue;
+            };
+            let fits = crate::interp::eval_predicate_object(self, &ctx, test, &view);
+            if fits == Ok(true)
+                && let Some(name) = view.characteristics.names.first()
+                && let Some(mana) = view.characteristics.mana_cost.as_ref().and_then(without_x)
+            {
+                prices.insert(name.clone(), mana);
+            }
+        }
+        let priced = |(name, mana): (String, _)| {
+            let named = PredicateAST::HasName {
+                value: WordRef::Name(name),
+            };
+            let exiled = CostAST::ExileFromZone {
+                zone: Zone::Graveyard,
+                selector: ObjectSelectorAST::Filter(SelectorFilter {
+                    predicate: Some(Box::new(PredicateAST::And(vec![test.clone(), named]))),
+                    ..selector.clone()
+                }),
+                count: Some(ValueExpressionAST::Literal(1)),
+                min_total_mv: None,
+            };
+            CostAST::Composite {
+                costs: vec![exiled, CostAST::PayMana { mana }],
+            }
+        };
+        prices.into_iter().map(priced).collect()
+    }
+
     /// CR 118.6, 107.3b. Puts the mana cost of the object that the price of `a` names into the cost
     /// of `a`, without its X. Without such a cost the price stays, which nobody can pay then.
     fn settle_copied_price(&self, id: ObjectId, a: &mut ActivatedAbilityAST) {
@@ -1457,6 +1518,16 @@ impl World {
         let Some(player) = self.live_controller(id) else {
             return;
         };
+        // CR 601.2b. The card that the same cost exiles is chosen with the cost. Without one there is
+        // no option, and nobody can pay.
+        if matches!(of, ReferenceAST::Bound { var } if var == super::payments::COST_EXILED) {
+            let options = self.exile_and_pay(player, id, &a.cost);
+            a.activation_price = None;
+            a.cost
+                .retain(|c| !matches!(c, CostAST::ExileFromZone { .. }));
+            a.cost.push(CostAST::PayOneOf { options });
+            return;
+        }
         let ctx = self.linked_context(player, id);
         let found = crate::interp::resolve_reference(self, &ctx, of).ok();
         let Some(crate::interp::Referent::Object(of)) =
@@ -1468,11 +1539,7 @@ impl World {
         let Some(mana) = view.and_then(|view| view.characteristics.mana_cost) else {
             return;
         };
-        let fixed = mana.symbols().iter().copied();
-        let fixed = fixed
-            .filter(|s| !matches!(s, fineprint_dsl::mana::ManaSymbol::Variable(_)))
-            .collect();
-        if let Ok(mana) = fineprint_dsl::mana::ManaCostDSL::new(fixed) {
+        if let Some(mana) = without_x(&mana) {
             a.activation_price = None;
             a.cost.push(CostAST::PayMana { mana });
         }
@@ -3868,6 +3935,10 @@ impl World {
         let alternative = alternative.then_some(stack_object);
         let previous_alternative = txn.state().play.paying_alternative;
         txn.state_mut().play.paying_alternative = alternative;
+        let helped = txn
+            .state_mut()
+            .ask_for_assist(ctx, req.caster, stack_object, &cost)?;
+        let cost = helped.unwrap_or(cost);
         let result =
             casting::pay_total_cost(&mut txn, cp, ctx, req.caster, stack_object, &cost, history)?;
         txn.state_mut().play.spending = spending;
@@ -5737,6 +5808,7 @@ impl ActionHost for World {
             .chain(self.zones.contents(ZoneId::Hand(p)))
             .chain(self.zones.contents(ZoneId::Graveyard(p)))
             .chain(self.zones.contents(ZoneId::Exile))
+            .chain(self.zones.contents(ZoneId::Stack))
         {
             // CR 113.6b, 113.6p, 602.2. Outside the battlefield an explicit
             // zone is required except for the variant command-zone objects.
@@ -5760,7 +5832,8 @@ impl ActionHost for World {
                     .planar()
                     .filter(|&(plane, _)| plane == object)
                     .map_or(record.owner, |(_, seat)| seat);
-                if controller != p || record.face_down {
+                // CR 602.2. A spell has a controller, and its ability can be for every player.
+                if controller != p && record.zone != ZoneId::Stack || record.face_down {
                     continue;
                 }
                 let zone = super::environment::zone(record.zone.kind());
@@ -5778,7 +5851,10 @@ impl ActionHost for World {
             };
             // CR 602.2. Only a public battlefield ability can provide
             // explicit permission to another player. Check before costs.
-            let controlled = perm.is_none() || self.live_controller(object) == Some(p);
+            let controlled = match zone {
+                Zone::Stack => self.spell_controller(object) == Some(p),
+                _ => perm.is_none() || self.live_controller(object) == Some(p),
+            };
             for a in self.activated_abilities(object, None) {
                 if !controlled && a.activators.is_none() {
                     continue;

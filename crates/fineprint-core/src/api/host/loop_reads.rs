@@ -793,7 +793,9 @@ impl Reads<'_> {
                         | ObjectAttr::Loyalty
                         | ObjectAttr::Defense => false,
                         ObjectAttr::Counters(kind) => self.kind(kind),
-                        ObjectAttr::Attached(_) | ObjectAttr::KeywordSum(_) => true,
+                        ObjectAttr::Attached(_)
+                        | ObjectAttr::KeywordSum(_)
+                        | ObjectAttr::IsType(_) => true,
                     }
             }
             ValueExpressionAST::PlayerAttr { reference, attr } => {

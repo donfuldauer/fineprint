@@ -1657,7 +1657,34 @@ impl World {
             })
             .collect();
         self.targeted_all(player, id, objects, players, true)?;
+        if groups.iter().any(|group| !group.is_empty()) {
+            self.targets_chosen(player, id, false)?;
+        }
         self.check_crime(player, groups)
+    }
+
+    /// CR 115.1, 115.7a. `player` chose targets for the spell or ability `by`. If an effect `changed`
+    /// them, the subject is the controller of that effect and `changedBy` its source.
+    pub(super) fn targets_chosen(
+        &mut self,
+        player: PlayerId,
+        by: ObjectId,
+        changed: bool,
+    ) -> Result<(), Interrupt> {
+        let kind = fineprint_dsl::ability::EventKind::TargetsChosen;
+        if !self.asks_for(&[kind.as_str()]) {
+            return Ok(());
+        }
+        let cause = self.play.hooks.current.as_ref().filter(|_| changed);
+        let player = cause.map_or(player, |ctx| ctx.controller);
+        let mut event = TriggerEvent::new(vec![kind])
+            .with_player(player)
+            .with_field("by", EventField::Object(by));
+        if let Some(source) = cause.and_then(|ctx| ctx.source) {
+            let source = EventField::Object(source);
+            event = event.with_field(crate::triggers::CHANGED_BY, source);
+        }
+        self.detect_events(&[event])
     }
 
     // CR 700.13. Announcing a spell or ability is a single crime even
@@ -2004,6 +2031,7 @@ impl World {
             }
         }
         self.end_at_events(before, events)?;
+        self.keep_outlasting(before, events)?;
         self.count_deeds(events);
         if self.count_turn_deeds(events) {
             self.refresh_counts()?;

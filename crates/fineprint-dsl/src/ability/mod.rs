@@ -563,14 +563,16 @@ impl ActivatedAbilityAST {
             && (self.is_loyalty == Some(true)
                 || !matches!(
                     self.base.functions_in.as_deref(),
-                    None | Some([Zone::Battlefield])
+                    None | Some([Zone::Battlefield | Zone::Stack])
                 )
                 || self.cost.iter().any(|c| match c {
                     CostAST::PayOneOf { options } => !options.iter().all(personal),
                     _ => !personal(c),
                 }))
         {
-            return Err("activators requires a battlefield ability with personal costs".into());
+            return Err(
+                "activators requires an ability of a permanent or spell with personal costs".into(),
+            );
         }
         if let Some(l) = &self.limits {
             check_non_empty(l, "limits")?;

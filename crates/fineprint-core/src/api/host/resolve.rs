@@ -2086,6 +2086,16 @@ impl World {
                 .get_mut_or_default(id)
                 .set_choice("activation.auraSwap", crate::memory::ChoiceValue::Number(1));
         }
+        // CR 702.29a. A draw can be replaced because a cycling ability causes it.
+        if let CastKind::Ability { ability_id } = &req.kind
+            && self.is_keyword_activation(source, ability_id, "CYCLING")
+            && self.uses_turn_fact(super::replacement::CYCLING_OF)
+        {
+            self.memories.get_mut_or_default(id).set_choice(
+                super::cycling::BY_CYCLING,
+                crate::memory::ChoiceValue::Number(1),
+            );
+        }
         // CR 702.6e, 602.2a. The as-though exception belongs to the equip ability that is
         // activated, printed or granted, and stays with it on the stack.
         if let CastKind::Ability { ability_id } = &req.kind

@@ -624,6 +624,8 @@ pub(super) fn dying_rule_fault(rule: &fineprint_dsl::ability::RuleModification) 
 
 /// The filter of a replacement of drawing at least so many cards by one instruction.
 const AT_LEAST: &str = "amountAtLeast";
+/// The filter about the card whose cycling ability would make the player draw (CR 702.29a).
+pub(super) const CYCLING_OF: &str = "cyclingOf";
 
 /// The start of the identifier of an entry replacement that a resolved effect gave to a spell.
 const ENTRY_GRANT: &str = "entry.grant.";
@@ -3230,6 +3232,19 @@ impl World {
         })
     }
 
+    /// CR 614.1a. Whether the card that is cycled is one that `rule` is about.
+    fn matches_cycled(&self, rule: &Rule, test: &Field, cycled: Option<ObjectId>) -> bool {
+        let view = cycled.and_then(|id| {
+            crate::interp::InterpEnv::object(self, id)
+                .or_else(|| crate::interp::InterpEnv::lki(self, id))
+        });
+        let (Field::Predicate(test), Some(view)) = (test, view) else {
+            return false;
+        };
+        let ctx = self.linked_context(rule.controller, rule.source);
+        crate::interp::eval_predicate_object(self, &ctx, test, &view) == Ok(true)
+    }
+
     fn replace_draw(
         &mut self,
         p: PlayerId,
@@ -3238,6 +3253,7 @@ impl World {
         let rules = self.rules_for(EventKind::Drawn);
         let resolved: Vec<_> = self.resolved_draw_rules(p).collect();
         let library = self.library(p);
+        let cycled = self.resolving_cycled_card();
         let mut pool: Vec<_> = rules
             .iter()
             .chain(resolved.iter().map(|(rule, _)| rule))
@@ -3246,6 +3262,8 @@ impl World {
                 if !r.matches_player(self, p)
                     || !self.rule_condition_holds(r)
                     || r.filter(AT_LEAST).is_some()
+                    || r.filter(CYCLING_OF)
+                        .is_some_and(|test| !self.matches_cycled(r, test, cycled))
                     || (matches!(r.filter("exceptFirstDraw"), Some(Field::Bool(true)))
                         && self.first_in_own_draw_step(p))
                     || (r.filter(super::past_events::FIRST_THIS_TURN).is_some()
@@ -3292,7 +3310,15 @@ impl World {
             // CR 121.6b, 614.11a. The whole replacement is completed before the next draw.
             if let [ReplacementOp::Instead { instructions }] = rule.ability.replace_with.as_slice()
             {
-                self.run_instead(c, rule, Some(p), instructions)?;
+                let mut ctx = environment::context(rule.controller, rule.source);
+                ctx.that_player = Some(p);
+                if rule.filter(CYCLING_OF).is_some() {
+                    let cycled = cycled.map(crate::interp::Referent::Object);
+                    ctx.bindings
+                        .insert("$cycled".into(), cycled.into_iter().collect());
+                }
+                let id = &rule.ability.base.ability_id;
+                self.perform_replacement(c, ctx, id, instructions)?;
                 return Ok(Some(vec![]));
             }
             let change = |object, to, cause| GameEvent::ZoneChange {

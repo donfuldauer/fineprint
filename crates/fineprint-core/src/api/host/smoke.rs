@@ -484,7 +484,9 @@ impl World {
             .map(|(field, var)| {
                 let value = match field.as_str() {
                     "player" | "controller" | "eventController" | "byPlayer" | "by" | "caster"
-                    | "defendingPlayer" | "attackingPlayer" => EventField::Player(player),
+                    | "helper" | "defendingPlayer" | "attackingPlayer" => {
+                        EventField::Player(player)
+                    }
                     "recipient" | "defender" | "causedBy" => EventField::Player(opponent),
                     "amount"
                     | "batchCount"

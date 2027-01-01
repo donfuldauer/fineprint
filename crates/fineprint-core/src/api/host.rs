@@ -31,6 +31,7 @@ mod ability_copies;
 mod action_native;
 mod activated_keywords;
 mod announced;
+mod assist;
 pub(crate) use activated_keywords::names_activated_keyword;
 pub(crate) use inline_tokens::check_inline_tokens;
 pub(crate) use keyword_grants::{conditional_ability, unplayable_keyword};
@@ -2670,6 +2671,8 @@ mod feat_78_tests;
 mod feat_7_tests;
 #[cfg(test)]
 mod feat_83_tests;
+#[cfg(test)]
+mod feat_84_tests;
 #[cfg(test)]
 mod feat_8_tests;
 #[cfg(test)]
