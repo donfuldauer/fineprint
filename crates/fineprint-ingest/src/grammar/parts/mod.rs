@@ -252,7 +252,7 @@ impl<'a> Reader<'a> {
     fn line(&self, body: &str) -> Option<AbilityAST> {
         let steps = steps::sentences(body)?;
         let mut scope = Scope::default();
-        let reading = self.sequence(&steps, &mut scope)?;
+        let mut reading = self.sequence(&steps, &mut scope)?;
         let mut ability = self.named.borrow().clone();
         if let Some(condition) = &self.condition {
             ability["interveningIf"] = condition.clone();
@@ -261,6 +261,7 @@ impl<'a> Reader<'a> {
             blank::describe(&mut ability, noun, list);
         }
         if !reading.targets.is_empty() {
+            super::selection::relate_slots(&mut reading.targets);
             ability["targets"] = Value::Array(reading.targets);
         }
         ability["effect"] = Value::Array(reading.effect);

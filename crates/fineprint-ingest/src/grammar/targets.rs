@@ -841,6 +841,51 @@ fn another_object(target: &str) -> bool {
 
 // Reading the last controller of a destroyed permanent does not move
 // it or permit a later action to use the new object in its graveyard.
+/// A slot whose selector names the target before it gets that as a relation to it: "another target
+/// creature that player controls" (CR 601.2c).
+pub(super) fn relate_slots(slots: &mut [Value]) {
+    for at in 1..slots.len() {
+        let (before, rest) = slots.split_at_mut(at);
+        let (earlier, slot) = (&before[at - 1], &mut rest[0]);
+        // A target of an earlier step is held until the slots have their last numbers.
+        let players = ["TARGET", "HELD_TARGET"].map(|name| {
+            let target = json!({"ref":name,"slot":earlier["slot"]});
+            [target.clone(), json!({"ref":"CONTROLLER_OF","of":target})]
+        });
+        let players = players.concat();
+        let previous = match slot["previous"].as_str() {
+            Some("DIFFERENT") => json!({"different":true,"sameController":true}),
+            None if slot["previous"].is_null() => json!("SAME_CONTROLLER"),
+            _ => continue,
+        };
+        if earlier["min"] == 1
+            && earlier["max"] == 1
+            && take_controller(&mut slot["selector"], &players)
+        {
+            slot["previous"] = previous;
+        }
+    }
+}
+
+/// Takes the tests for control by one of `players` out of the conditions that all have to hold.
+fn take_controller(node: &mut Value, players: &[Value]) -> bool {
+    if node["op"] != "AND" {
+        return false;
+    }
+    let Some(tests) = node["conditions"].as_array_mut() else {
+        return false;
+    };
+    let count = tests.len();
+    if count > 1 {
+        tests.retain(|p| p["pred"] != "CONTROLLED_BY" || !players.contains(&p["player"]));
+    }
+    let mut taken = tests.len() < count;
+    for test in tests {
+        taken |= take_controller(test, players);
+    }
+    taken
+}
+
 // Require the noun to agree with the entire previous target selector.
 pub(super) fn entails_type(filter: &Value, noun: &str) -> bool {
     if let Some(conditions) = filter["conditions"].as_array() {

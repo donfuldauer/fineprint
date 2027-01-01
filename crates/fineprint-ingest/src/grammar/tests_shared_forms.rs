@@ -218,3 +218,24 @@ fn req_ing_005_a_later_line_goes_on_from_the_line_before() {
         "Draw a card.\nThat creature gains trample until end of turn.",
     );
 }
+
+/// REQ-ING-009. CR 115.3, 601.2c. A target that the controller of an earlier target has to control
+/// is a relation between the two slots, which a match checks as they are chosen.
+#[test]
+fn req_ing_009_target_that_the_same_player_controls() {
+    for (text, previous) in [
+        (
+            "Target creature an opponent controls deals damage equal to its power to another target creature that player controls.",
+            json!({"different":true,"sameController":true}),
+        ),
+        (
+            "Target player discards a card. Tap up to three target creatures that player controls.",
+            json!("SAME_CONTROLLER"),
+        ),
+    ] {
+        let lines = read("Sorcery", text);
+        let slot = &lines[0][0]["targets"][1];
+        assert_eq!(slot["previous"], previous, "{text}");
+        assert!(!slot["selector"].to_string().contains("TARGET"), "{slot}");
+    }
+}

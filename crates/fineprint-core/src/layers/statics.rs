@@ -1094,6 +1094,13 @@ impl InterpEnv for StaticEnv<'_> {
                 .starting
                 .map(|facts| facts.unspent_mana(player, kind.as_deref())),
             PlayerStat::CommandCasts => self.condition_fact(player, "controller.commandCasts"),
+            PlayerStat::Speed => {
+                let player = self.board.game.player(player)?;
+                Some(match player.designation("speed") {
+                    Some(crate::state::DesignationValue::Int(speed)) => *speed,
+                    _ => player.counter("speed"),
+                })
+            }
             _ => None,
         }
     }
@@ -1374,8 +1381,25 @@ fn expression(
         let zone = match f.zones.as_deref() {
             None | Some([Zone::Battlefield]) => Zone::Battlefield,
             Some([Zone::Graveyard]) => Zone::Graveyard,
+            // Only the number shows, as the power or toughness that it makes.
+            Some([Zone::Library]) => Zone::Library,
             _ => return Err(unsupported("STATIC count zone")),
         };
+        // CR 109.5, 303.4. The cards of the player who controls the attached object or the source.
+        // Control is settled in layer 2.
+        if zone == Zone::Graveyard
+            && f.count.is_none()
+            && f.ordering.is_none()
+            && let Some(PredicateAST::And(tests)) = f.predicate.as_deref()
+            && tests
+                .iter()
+                .all(|p| owned_by_controller_of(p) || supported(p))
+            && tests.iter().any(owned_by_controller_of)
+        {
+            return resolve_selector_words(s, text)
+                .map(Box::new)
+                .map_err(|e| unsupported(format!("STATIC count selector: {e}")));
+        }
         if zone == Zone::Battlefield
             && f.count.is_none()
             && f.ordering.is_none()
@@ -1450,6 +1474,12 @@ fn expression(
             selector: resolve(s)?,
         },
         V::Count(s) if count_owner(s, Zone::Hand).is_some_and(chosen_player_ref) => V::PlayerAttr {
+            reference: count_owner(s, Zone::Hand)
+                .cloned()
+                .unwrap_or(ReferenceAST::Controller),
+            attr: PlayerAttr::HandSize,
+        },
+        V::Count(s) if count_owner(s, Zone::Hand).is_some_and(controller_of) => V::PlayerAttr {
             reference: count_owner(s, Zone::Hand)
                 .cloned()
                 .unwrap_or(ReferenceAST::Controller),
@@ -1627,6 +1657,7 @@ fn expression(
                 | PlayerAttr::HandSize
                 | PlayerAttr::GraveyardSize
                 | PlayerAttr::UnspentMana(_)
+                | PlayerAttr::Speed
                 | PlayerAttr::Counters(_),
         } => expr.clone(),
         V::PlayerAttr {
@@ -1668,8 +1699,29 @@ fn count_owner(s: &ObjectSelectorAST, zone: Zone) -> Option<&ReferenceAST> {
         PredicateAST::OwnedBy {
             player: PlayerSelectorAST::Ref(owner),
         } => Some(owner),
+        PredicateAST::And(tests) => match tests.as_slice() {
+            [
+                PredicateAST::OwnedBy {
+                    player: PlayerSelectorAST::Ref(owner),
+                },
+                PredicateAST::IsCardOrToken,
+            ] => Some(owner),
+            _ => None,
+        },
         _ => None,
     }
+}
+
+/// The controller of the source or of what it is attached to.
+fn controller_of(reference: &ReferenceAST) -> bool {
+    matches!(reference, ReferenceAST::ControllerOf { of } if matches!(
+        of.as_ref(),
+        ReferenceAST::SelfRef | ReferenceAST::Equipped | ReferenceAST::Enchanted
+    ))
+}
+
+fn owned_by_controller_of(p: &PredicateAST) -> bool {
+    matches!(p, PredicateAST::OwnedBy { player: PlayerSelectorAST::Ref(r) } if controller_of(r))
 }
 
 fn pt_expression(

@@ -436,3 +436,57 @@ fn req_fmt_002_two_colors_of_a_card_in_a_deck() {
     };
     assert_eq!((makes(P1), makes(P2)), ("RU".into(), "GW".into()));
 }
+
+/// REQ-LAYER-003. CR 109.5, 303.4, 613.4c. A size can count the cards in the hand, graveyard and
+/// library of the player who controls the source or what it is attached to, and read a speed.
+#[test]
+fn req_layer_003_size_counts_cards_of_the_attached_controller() {
+    use crate::permanent::AttachTarget;
+    let (mut w, source) = main_phase();
+    let host = put(&mut w, P2, ZoneKind::Battlefield, "Creature");
+    for _ in 0..3 {
+        put(&mut w, P2, ZoneKind::Hand, "Instant");
+    }
+    put(&mut w, P2, ZoneKind::Graveyard, "Creature");
+    put(&mut w, P2, ZoneKind::Graveyard, "Instant");
+    for owner in [P1, P2] {
+        put(&mut w, owner, ZoneKind::Library, "Creature");
+    }
+    let creature = |id: &ObjectId| {
+        let card = w.zones.object(*id).unwrap().card;
+        w.defs[&card].faces[0].card_types == ["Creature"]
+    };
+    let library = w.zones.contents(ZoneId::Library(P1));
+    let mine = library.iter().filter(|id| creature(id)).count();
+    w.permanents
+        .attach(source, AttachTarget::Permanent(host))
+        .unwrap();
+    w.game.player_mut(P1).unwrap().set_counter("speed", 3);
+    let host_controller = json!({"ref":"CONTROLLER_OF","of":{"ref":"ENCHANTED"}});
+    let count = |zone: &str, who: Value, what: &str| {
+        json!({"COUNT":{"zones":[zone],"op":"AND","conditions":[
+            {"pred":"OWNED_BY","player":who},{"pred":what}]}})
+    };
+    for (power, added) in [
+        (
+            count("HAND", host_controller.clone(), "IS_CARD_OR_TOKEN"),
+            3,
+        ),
+        (count("GRAVEYARD", host_controller, "IS_CREATURE"), 1),
+        (
+            count("LIBRARY", me(), "IS_CREATURE"),
+            i64::try_from(mine).unwrap(),
+        ),
+        (
+            json!({"PLAYER_ATTR":{"ref":"CONTROLLER","attr":"SPEED"}}),
+            3,
+        ),
+    ] {
+        let ability = json!([{"kind":"STATIC","abilityId":"test.size","effects":[{"type":"CHAR",
+            "layer":"7c","affected":{"ref":"ENCHANTED"},
+            "modification":{"op":"MODIFY_PT","power":power,"toughness":0}}]}]);
+        set(&mut w, source, ability);
+        let now = crate::interp::InterpEnv::object(&w, host).unwrap().power;
+        assert_eq!(now, Some(2 + added), "{power}");
+    }
+}

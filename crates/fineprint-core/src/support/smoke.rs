@@ -1345,6 +1345,14 @@ impl Wanted {
                     match (cmp, value.as_ref()) {
                         (Cmp::Lt, ValueExpressionAST::Count(_)) => Some(base.min(-1)),
                         (Cmp::Le, ValueExpressionAST::Count(_)) => Some(base.min(0)),
+                        // More than the life that a trial player has.
+                        (
+                            Cmp::Ge | Cmp::Gt,
+                            ValueExpressionAST::PlayerAttr {
+                                attr: fineprint_dsl::expr::PlayerAttr::Life,
+                                ..
+                            },
+                        ) => Some(base.max(1000)),
                         _ => self.power,
                     }
                 });
