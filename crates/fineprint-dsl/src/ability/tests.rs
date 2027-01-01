@@ -471,7 +471,7 @@ fn req_dsl_006_event_kind_closed_set() {
         "LEARNED",
         "CHANCE_DECIDED",
     ];
-    assert_eq!(EventKind::ALL.len(), 94);
+    assert_eq!(EventKind::ALL.len(), 95);
     let names: Vec<_> = EventKind::ALL.iter().map(|k| k.as_str()).collect();
     assert_eq!(names, NAMES);
     check_wire_enum(EventKind::ALL, EventKind::as_str, EventKind::from_wire);
