@@ -8,17 +8,16 @@
 //! the same engine code leaves out what that check would only repeat.
 
 use super::{
-    CompiledDatabase, MAGIC, MAX_CARDS, MAX_DATABASE_BYTES, MAX_ROW, MAX_SIGNATURE, Manifest,
-    checked, field, take,
+    CardUpdate, CompiledDatabase, Header, MAGIC, MAX_CARDS, MAX_DATABASE_BYTES, MAX_ROW,
+    MAX_SIGNATURE, Printings, Row, UpdateSummary, checked, field, follows, reading, take,
 };
 use crate::api::{CardDatabaseArtifact, RegistrationIssue, RulesEngine};
 use crate::support::{CardOverride, Evidence};
 use fineprint_base::hash::{Digest, Label, Sha256Stream, leaf_digest};
-use fineprint_dsl::canonical::to_canonical_vec;
-use fineprint_dsl::card::CardDefinitionDSL;
+use fineprint_dsl::card::{CardDefinitionDSL, SupportStatus};
 use fineprint_dsl::lint::LintContext;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
@@ -78,14 +77,15 @@ pub struct ImportProgress {
 /// A database that has passed every check, ready to register at once.
 #[derive(Clone, Debug)]
 pub struct CheckedDatabase {
-    pub(in crate::api) manifest: Manifest,
+    pub(in crate::api) sets: Printings,
     pub(in crate::api) cards: Vec<CardDefinitionDSL>,
     pub(in crate::api) evidence: Evidence,
+    aside: BTreeMap<String, String>,
 }
 
 impl PartialEq for CheckedDatabase {
     fn eq(&self, other: &Self) -> bool {
-        self.manifest == other.manifest && self.cards == other.cards
+        self.sets == other.sets && self.cards == other.cards && self.aside == other.aside
     }
 }
 impl Eq for CheckedDatabase {}
@@ -96,14 +96,27 @@ impl CheckedDatabase {
     pub fn cards(&self) -> &[CardDefinitionDSL] {
         &self.cards
     }
+
+    /// The cards that this engine can't use as they are in the file, by cardDefId, with the
+    /// reason. They have no abilities and are `UNSUPPORTED`.
+    #[must_use]
+    pub fn set_aside(&self) -> &BTreeMap<String, String> {
+        &self.aside
+    }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Receipt {
     engine: String,
     file: String,
     faults: BTreeMap<String, Vec<String>>,
+    /// The cards that were set aside.
+    #[serde(default)]
+    aside: BTreeMap<String, String>,
+    /// The cards of an update, which nobody has checked yet.
+    #[serde(default)]
+    unchecked: BTreeSet<String>,
 }
 
 /// The checks that follow reading, one definition at a time.
@@ -117,6 +130,7 @@ struct Checks {
     evidence: Vec<CardOverride>,
     tries: std::vec::IntoIter<CardDefinitionDSL>,
     staged: RulesEngine,
+    aside: BTreeMap<String, String>,
 }
 
 impl Checks {
@@ -133,13 +147,25 @@ impl Checks {
             evidence: Vec::new(),
             tries: Vec::new().into_iter(),
             staged: RulesEngine::new(),
+            aside: BTreeMap::new(),
         }
+    }
+
+    /// Takes `cards`, which an earlier import has checked, as they are.
+    fn trust(&mut self, cards: Vec<CardDefinitionDSL>, faults: BTreeMap<String, Vec<String>>) {
+        if let Some(known) = &mut self.ctx.known_token_ids {
+            known.extend(cards.iter().map(|d| d.card_def_id.clone()));
+        }
+        self.staged.evidence.faults = faults;
+        self.staged
+            .cards
+            .extend(cards.into_iter().map(|d| (d.card_def_id.clone(), d)));
     }
 
     /// Checks up to `budget` definitions. False when nothing is left to check.
     fn check(
         &mut self,
-        manifest: &Manifest,
+        header: &Header,
         budget: usize,
         threads: Threads,
     ) -> Result<bool, RegistrationIssue> {
@@ -151,10 +177,27 @@ impl Checks {
             return Ok(false);
         }
         let ctx = &self.ctx;
-        let bases = each(threads, &cards, |card| super::base_of(card, manifest, ctx));
+        let bases = each(threads, &cards, |card| super::base_of(card, header, ctx));
         for (card, base) in cards.into_iter().zip(bases) {
-            let base = base?;
-            self.hashes.push((card.card_def_id, card.definition_hash));
+            let base = match base {
+                Ok(base) => base,
+                Err(fault) => {
+                    let bare = reading::without_abilities(&card).ok_or_else(|| fault.clone())?;
+                    self.aside.insert(card.card_def_id, fault.reason);
+                    super::Base {
+                        definition: bare,
+                        replacement: None,
+                        tests: None,
+                    }
+                }
+            };
+            let d = &base.definition;
+            let hash = if self.aside.contains_key(&d.card_def_id) {
+                d.definition_hash.clone()
+            } else {
+                card.definition_hash
+            };
+            self.hashes.push((d.card_def_id.clone(), hash));
             self.bases.push(base.definition);
             self.overrides.extend(base.replacement);
             self.evidence.extend(base.tests);
@@ -178,31 +221,38 @@ impl Checks {
         Ok(left)
     }
 
-    /// Runs the overrides and the behavioral suites, and compares every effective definition with
-    /// the one in the file.
-    fn conclude(mut self) -> Result<RulesEngine, RegistrationIssue> {
-        for changes in [self.overrides, self.evidence] {
-            if !changes.is_empty()
-                && let Some(e) = self
-                    .staged
-                    .register_card_overrides(changes)
-                    .rejected
-                    .into_iter()
-                    .next()
-            {
-                return Err(e);
-            }
-        }
+    /// Runs the overrides and the behavioral suites. The engine's own findings count, whatever
+    /// the file says: a card that no longer works here is set aside.
+    fn conclude(mut self) -> Result<(RulesEngine, BTreeMap<String, String>), RegistrationIssue> {
+        let refused = self.staged.register_card_overrides(self.overrides).rejected;
+        let failed = refused.into_iter().map(|r| (r.card_def_id, r.reason));
+        let mut failed: BTreeMap<_, _> = failed.collect();
+        self.evidence
+            .retain(|change| !failed.contains_key(&change.source_id));
+        // A suite that no longer passes only costs the card its VERIFIED.
+        self.staged.register_card_overrides(self.evidence);
         for (id, hash) in self.hashes {
-            let effective = self.staged.card_definition(&id);
-            if effective.is_none_or(|d| d.definition_hash != hash) {
-                return Err(RegistrationIssue {
-                    card_def_id: id,
-                    reason: "artifact support evidence did not reproduce".into(),
-                });
+            let Some(effective) = self.staged.card_definition(&id) else {
+                continue;
+            };
+            if effective.definition_hash != hash
+                && effective.support_status == SupportStatus::Unsupported
+            {
+                let faults = self.staged.evidence.faults.get(&id);
+                let why = faults.and_then(|f| f.first()).cloned();
+                failed.entry(id).or_insert(why.unwrap_or_default());
             }
         }
-        Ok(self.staged)
+        for (id, why) in failed {
+            if let Some(bare) =
+                (self.staged.card_definition(&id)).and_then(reading::without_abilities)
+            {
+                self.staged.evidence.faults.remove(&id);
+                self.staged.cards.insert(id.clone(), bare);
+                self.aside.insert(id, why);
+            }
+        }
+        Ok((self.staged, self.aside))
     }
 }
 
@@ -271,9 +321,12 @@ pub struct DatabaseImport {
     at: usize,
     digest: [u8; 32],
     receipt: Option<Receipt>,
-    manifest: Option<Manifest>,
+    header: Header,
     cards: Vec<CardDefinitionDSL>,
+    aside: BTreeMap<String, String>,
     leaves: Vec<(Label, Digest)>,
+    /// The cardDefId of the record before.
+    last: String,
     count: usize,
     phase: Phase,
     threads: Threads,
@@ -306,9 +359,11 @@ impl DatabaseImport {
             at,
             digest,
             receipt: None,
-            manifest: None,
+            header: Header::default(),
             cards: Vec::new(),
+            aside: BTreeMap::new(),
             leaves: Vec::new(),
+            last: String::new(),
             count: 0,
             phase: Phase::Verify(Sha256Stream::new(), at),
             threads: ALONE,
@@ -327,6 +382,45 @@ impl DatabaseImport {
         }
     }
 
+    /// Puts the definitions of a card update into the database, before its first step. The import
+    /// goes on with the updated database, and after a receipt it checks only what the update
+    /// changed and what depends on that. Without anything to change, the import stays as it is.
+    ///
+    /// # Errors
+    /// Rejects a damaged database, and an import that has begun. The import stays as it is.
+    pub fn use_update(&mut self, update: &CardUpdate) -> Result<UpdateSummary, String> {
+        if !self.fresh() {
+            return Err("the import has begun".into());
+        }
+        let done = update.apply(&self.bytes)?;
+        if let Some((bytes, digest)) = done.database {
+            let mut next = Self::new(bytes)?;
+            next.threads = self.threads;
+            next.receipt = self.receipt.take().map(|mut receipt| {
+                receipt.file = digest.to_hex();
+                // A card can have been set aside because of one that is new now.
+                let aside = std::mem::take(&mut receipt.aside);
+                receipt.unchecked.extend(aside.into_keys());
+                receipt.unchecked.extend(done.changed);
+                receipt
+            });
+            *self = next;
+        }
+        Ok(done.summary)
+    }
+
+    /// The bytes of the database before the first step, with the update if there was one. The
+    /// client keeps them in place of the old file.
+    #[must_use]
+    pub fn database(&self) -> Option<&[u8]> {
+        self.fresh().then_some(&self.bytes)
+    }
+
+    /// Whether nothing of the file has been looked at.
+    fn fresh(&self) -> bool {
+        matches!(self.phase, Phase::Verify(_, at) if at == self.at)
+    }
+
     /// Works on up to `threads` threads of `crew`; one, unless told otherwise. The result is the same for
     /// any number.
     pub fn use_threads(&mut self, threads: usize, crew: Crew) {
@@ -343,8 +437,12 @@ impl DatabaseImport {
         let (step, done, total) = match &self.phase {
             Phase::Verify(_, at) => (ImportStep::Verify, *at, start),
             Phase::Read | Phase::Failed => (ImportStep::Read, self.cards.len(), self.count),
-            Phase::Check(c) => (ImportStep::Check, c.bases.len(), self.count),
-            Phase::Try(c) => (ImportStep::Try, self.count - c.tries.len(), self.count),
+            Phase::Check(c) => (ImportStep::Check, c.hashes.len(), self.count),
+            Phase::Try(c) => (
+                ImportStep::Try,
+                self.count.saturating_sub(c.tries.len()),
+                self.count,
+            ),
             Phase::Finish(_) | Phase::Known => (ImportStep::Finish, 0, self.count),
             Phase::Done(_) => (ImportStep::Done, self.count, self.count),
         };
@@ -352,7 +450,7 @@ impl DatabaseImport {
             step,
             done,
             total,
-            steps: if self.receipt.is_some() {
+            steps: if (self.receipt.as_ref()).is_some_and(|r| r.unchecked.is_empty()) {
                 KNOWN_STEPS
             } else {
                 ALL_STEPS
@@ -400,24 +498,41 @@ impl DatabaseImport {
                 } else {
                     self.bytes = Vec::new();
                     self.at = 0;
-                    self.count = self.cards.len();
-                    if self.receipt.is_some() {
-                        Phase::Known
-                    } else {
-                        let manifest = self.manifest.take().unwrap_or_else(|| unreachable!());
-                        let leaves = std::mem::take(&mut self.leaves);
-                        self.manifest =
-                            Some(manifest.confirmed(&self.cards, &leaves).map_err(broken)?);
-                        Phase::Check(Box::new(Checks::new(std::mem::take(&mut self.cards))))
+                    let cards = std::mem::take(&mut self.cards);
+                    self.count = cards.len();
+                    match &self.receipt {
+                        None => {
+                            self.header
+                                .confirm(&cards, &self.leaves, &self.aside)
+                                .map_err(broken)?;
+                            self.leaves = Vec::new();
+                            Phase::Check(Box::new(Checks::new(cards)))
+                        }
+                        Some(receipt) if receipt.unchecked.is_empty() => {
+                            self.cards = cards;
+                            Phase::Known
+                        }
+                        Some(receipt) => {
+                            // What another card does can depend on a changed one.
+                            let (new, known): (Vec<_>, _) = cards.into_iter().partition(|d| {
+                                receipt.unchecked.contains(&d.card_def_id)
+                                    || d.digital_only
+                                    || crate::support::smoke::named_cards(d).next().is_some()
+                            });
+                            self.count = new.len();
+                            let mut faults = receipt.faults.clone();
+                            new.iter().for_each(|d| {
+                                faults.remove(&d.card_def_id);
+                            });
+                            let mut checks = Checks::new(new);
+                            checks.trust(known, faults);
+                            Phase::Check(Box::new(checks))
+                        }
                     }
                 }
             }
             Phase::Check(mut checks) => {
-                let manifest = self
-                    .manifest
-                    .as_ref()
-                    .ok_or_else(|| broken("missing manifest".into()))?;
-                if checks.check(manifest, budget, self.threads)? {
+                if checks.check(&self.header, budget, self.threads)? {
                     Phase::Check(checks)
                 } else {
                     Phase::Try(checks)
@@ -430,7 +545,12 @@ impl DatabaseImport {
                     Phase::Finish(checks)
                 }
             }
-            Phase::Finish(checks) => Phase::Done(Box::new(checks.conclude()?)),
+            Phase::Finish(checks) => {
+                let (engine, aside) = checks.conclude()?;
+                self.aside.extend(aside);
+                self.count = engine.cards.len();
+                Phase::Done(Box::new(engine))
+            }
             Phase::Known => {
                 let mut engine = RulesEngine::new();
                 engine.cards = std::mem::take(&mut self.cards)
@@ -450,25 +570,13 @@ impl DatabaseImport {
 
     fn header(&mut self) -> Result<(), String> {
         let mut input = &self.bytes[self.at..];
-        let header = field(&mut input, MAX_DATABASE_BYTES)?;
-        let manifest: Manifest = checked(serde_json::from_slice(header))?;
-        if self.receipt.is_none() && checked(to_canonical_vec(&manifest))? != header {
-            return Err("noncanonical manifest".into());
-        }
-        let c = &manifest.counts;
-        let total = [c.verified, c.auto_parsed, c.partial, c.unsupported]
-            .into_iter()
-            .fold(0u64, u64::saturating_add);
-        self.count = checked(usize::try_from(total))?.min(MAX_CARDS);
+        self.header = Header::read(field(&mut input, MAX_DATABASE_BYTES)?)?;
+        self.count = checked(usize::try_from(self.header.total()))?.min(MAX_CARDS);
         // Behavioral evidence is always run again.
-        if !manifest.tests.is_empty()
-            || !manifest.stale.is_empty()
-            || manifest.coverage.native_usage.is_none()
-        {
+        if !self.header.tests.is_empty() || !self.header.stale.is_empty() {
             self.receipt = None;
         }
         self.at = self.bytes.len() - input.len();
-        self.manifest = Some(manifest);
         Ok(())
     }
 
@@ -481,22 +589,37 @@ impl DatabaseImport {
         if self.cards.len().saturating_add(rows.len()) > MAX_CARDS {
             return Err("too many definitions".into());
         }
-        let known = self.receipt.is_some();
-        let cards = each(self.threads, &rows, |bytes| {
-            if known {
-                // The digest shows that these are the bytes that passed the check.
-                return Ok((checked(serde_json::from_slice(bytes))?, None));
+        let receipt = self.receipt.as_ref();
+        let found = each(self.threads, &rows, |bytes| {
+            let Some(receipt) = receipt else {
+                return Ok((Row::read(bytes)?, Some(leaf_digest(bytes))));
+            };
+            // The digest shows that these are the bytes that passed the check.
+            if let Ok(card) = serde_json::from_slice::<CardDefinitionDSL>(bytes)
+                && !receipt.aside.contains_key(&card.card_def_id)
+                && !receipt.unchecked.contains(&card.card_def_id)
+            {
+                let row = Row {
+                    id: card.card_def_id.clone(),
+                    card: Some(card),
+                    aside: None,
+                };
+                return Ok((row, None));
             }
-            let card = checked(CardDefinitionDSL::from_canonical_json(bytes))?;
-            Ok::<_, String>((card, Some(leaf_digest(bytes))))
+            let row = Row::read(bytes)?;
+            Ok::<_, String>(match receipt.aside.get(&row.id) {
+                Some(why) => (Row::set_aside(bytes, why.clone())?, None),
+                None => (row, None),
+            })
         });
-        for card in cards {
-            let (card, leaf) = card?;
-            super::follows(&card, self.cards.last())?;
+        for found in found {
+            let (row, leaf) = found?;
+            follows(&row.id, &self.last)?;
             if let Some(leaf) = leaf {
-                self.leaves.push((Label::name(&card.card_def_id), leaf));
+                self.leaves.push((Label::name(&row.id), leaf));
             }
-            self.cards.push(card);
+            self.last.clone_from(&row.id);
+            row.sort_into(&mut self.cards, &mut self.aside);
         }
         self.at = self.bytes.len() - input.len();
         Ok(())
@@ -506,14 +629,14 @@ impl DatabaseImport {
     /// the import isn't done. A file with overrides or behavioral suites gets no receipt.
     #[must_use]
     pub fn finish(self) -> Option<(CardDatabaseArtifact, Option<String>)> {
-        let (Phase::Done(engine), Some(manifest)) = (self.phase, self.manifest) else {
+        let Phase::Done(engine) = self.phase else {
             return None;
         };
         let RulesEngine {
             cards, evidence, ..
         } = *engine;
-        let plain = manifest.tests.is_empty()
-            && manifest.stale.is_empty()
+        let plain = self.header.tests.is_empty()
+            && self.header.stale.is_empty()
             && cards
                 .values()
                 .all(|d| d.source.origin != fineprint_dsl::card::Origin::ClientOverride);
@@ -521,11 +644,16 @@ impl DatabaseImport {
             engine: ENGINE.to_owned(),
             file: Digest::from_bytes(self.digest).to_hex(),
             faults: evidence.faults.clone(),
+            aside: self.aside.clone(),
+            unchecked: BTreeSet::new(),
         });
+        let mut sets = self.header.sets;
+        sets.retain(|id, _| cards.contains_key(id));
         let checked = CheckedDatabase {
-            manifest,
+            sets,
             cards: cards.into_values().collect(),
             evidence,
+            aside: self.aside,
         };
         Some((
             CardDatabaseArtifact::Checked(Box::new(checked)),
@@ -537,16 +665,21 @@ impl DatabaseImport {
 impl CompiledDatabase {
     /// Every check of [`DatabaseImport`] after reading, in one go.
     pub(in crate::api) fn check(self) -> Result<CheckedDatabase, RegistrationIssue> {
+        let header = Header::from(self.manifest);
+        let mut aside = self.aside;
         let mut checks = Checks::new(self.cards);
-        while checks.check(&self.manifest, 256, ALONE)? {}
+        while checks.check(&header, 256, ALONE)? {}
         while checks.attempt(256, ALONE)? {}
+        let (engine, late) = checks.conclude()?;
+        aside.extend(late);
         let RulesEngine {
             cards, evidence, ..
-        } = checks.conclude()?;
+        } = engine;
         Ok(CheckedDatabase {
-            manifest: self.manifest,
+            sets: header.sets,
             cards: cards.into_values().collect(),
             evidence,
+            aside,
         })
     }
 }

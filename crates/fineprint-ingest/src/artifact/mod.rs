@@ -31,6 +31,8 @@ use std::{
 };
 #[cfg(test)]
 mod tests;
+mod update;
+pub use update::run_update;
 
 /// Encode an unsigned database including tokens, tests, vocabulary and coverage.
 ///

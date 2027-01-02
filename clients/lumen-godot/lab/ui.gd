@@ -8,7 +8,7 @@ extends Control
 ##   id=hud hud2 hud4 spectate wait emotes log inspect banner toast pause concede zone detail handoff gameover sideboard
 ##   id=<CHOICE_TYPE>, with v=<variant>, pick=OBJ_1,PLAYER_2 and press=<button label>
 ##     about=<text of the asking card> beside=OBJ_7,OBJ_9
-##   also: place=vesper scale=1.4 won=0|draw match=1 open=ixaru keys=1 still=1
+##   also: place=vesper scale=1.4 won=0|draw match=1 open=ixaru keys=1 still=1 own=1
 
 const MENUS: Array[String] = ["home", "play", "gallery", "cosmetics", "settings", "help", "error"]
 const TABLE: Array[String] = ["hud", "hud2", "hud4", "spectate", "wait", "emotes", "log", "inspect", "banner", "toast", "pause", "concede", "zone", "detail", "handoff", "gameover", "sideboard"]
@@ -62,6 +62,10 @@ func _menu(id: String) -> void:
 	var menus := (load("res://ui/menus.tscn") as PackedScene).instantiate() as Control
 	var state := UiSamples.menu()
 	state.resumable = "resume" in _options
+	if "own" in _options:
+		state.collection = "My Cards"
+		state.imported = true
+		state.aside = 12
 	state.settings.text_scale = UiKit.text_scale
 	state.settings.reduced_motion = UiKit.still
 	_show(menus)

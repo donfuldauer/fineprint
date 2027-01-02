@@ -246,8 +246,22 @@ impl LumenHost {
         }))
     }
 
+    /// Puts a card update into the database that [`begin_database`](Self::begin_database) has just
+    /// taken. Also answers `update: { replaced, added, current, kept }`, which count cards.
+    #[func]
+    fn update_database(&mut self, update: PackedByteArray) -> i64 {
+        self.send(Ok(Request::Update(update.to_vec())))
+    }
+
+    /// The bytes of that database with its update, to keep in place of the old ones.
+    #[func]
+    fn pending_database(&mut self) -> i64 {
+        self.send(Ok(Request::Pending))
+    }
+
     /// Goes on reading for about that long. Answers `{ step, done, total, steps }`, and at the end
-    /// also `formats: [{ id, min, max }]` and `receipt` (or null). Until then the earlier cards stay
+    /// also `formats: [{ id, min, max }]`, `receipt` (or null) and `aside`, the number of cards that
+    /// need an update before this engine can use them. Until then the earlier cards stay
     /// in use. To give up, free this node.
     #[func]
     fn work_database(&mut self, milliseconds: i64) -> i64 {

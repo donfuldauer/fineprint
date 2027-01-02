@@ -20,6 +20,8 @@ public class BindingTests
         Assert.Throws<EngineException>(() => e.RegisterCardDatabase([0, 1]));
         Assert.Throws<EngineException>(() => e.BeginCardDatabase([0, 1]));
         Assert.Throws<EngineException>(() => e.ContinueCardDatabase(1));
+        Assert.Throws<EngineException>(() => e.UpdateCardDatabase([0, 1]));
+        Assert.Throws<EngineException>(() => e.PendingCardDatabase());
         e.CancelCardDatabase();
         var err = Assert.Throws<EngineException>(() => e.GetPlayers(ulong.MaxValue));
         Assert.NotEqual(0, err.Code);

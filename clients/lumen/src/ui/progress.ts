@@ -28,6 +28,11 @@ export function engineProgress({ step, steps, done, total }: LoadStep): ImportPr
   return { steps: words, current: Math.max(0, words.indexOf(WORDS[step])), done, total, unit: step === "VERIFY" ? "bytes" : "cards" };
 }
 
+export const count = (n: number, what: string) => n.toLocaleString("en-US") + " " + what + (n === 1 ? "" : "s");
+/** What an import says about the cards that the engine has set aside. */
+export const asideText = (n: number) =>
+  `${count(n, "card")} ${n === 1 ? "needs" : "need"} a card update for this version of Lumen. All other cards work as before.`;
+
 /** "12,345 of 36,668 cards". Empty while the end is unknown. */
 export function countText({ done, total, unit }: ImportProgress): string {
   if (!total) return "";

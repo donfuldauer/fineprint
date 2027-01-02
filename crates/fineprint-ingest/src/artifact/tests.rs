@@ -303,10 +303,11 @@ fn reexecutes_behavioral_tests_atomically() {
     let db = CardDatabaseArtifact::from_bytes(&encode(&build, &sets).unwrap()).unwrap();
     let mut fresh = RulesEngine::new();
     let report = fresh.register_card_database(db);
-    assert_eq!(report.rejected.len(), 1);
-    assert_eq!(report.accepted.len(), 0);
-    assert_eq!(report.coverage.cards_total, 0);
-    assert!(!report.coverage.database_loaded);
+    // A suite that doesn't pass here costs the card its VERIFIED, and nobody the database.
+    assert!(report.rejected.is_empty(), "{report:?}");
+    assert_eq!(report.coverage.cards_total, 2);
+    assert_eq!(report.coverage.verified, 0);
+    assert!(report.coverage.database_loaded);
 }
 
 // REQ-ING-007/012. Stale and current client definitions must survive a round trip.
@@ -499,9 +500,10 @@ fn a_failing_reading_costs_only_its_card() {
 
 mod stepwise {
     use super::*;
+    use fineprint_base::hash::{Label, leaf_digest, node_digest};
     use fineprint_core::api::{
         CardDatabaseArtifact, IRulesEngine, RegistrationReport, RulesEngine,
-        artifact::{DatabaseImport, ImportStep},
+        artifact::{CardUpdate, DatabaseImport, ImportStep, UpdateSummary},
     };
 
     use fineprint_core::support::{CardOverride, Change};
@@ -699,5 +701,278 @@ mod stepwise {
         assert_eq!(report.rejected.len(), 1);
         assert_eq!(engine.card_definition(ID), Some(&d));
         assert_eq!(engine.engine_info().card_coverage.cards_total, 1);
+    }
+
+    /// `bytes` with another manifest or record in the place of `from`, and a digest that fits.
+    fn rewritten(bytes: &[u8], from: &str, to: &str) -> Vec<u8> {
+        let mut input = &bytes[41..];
+        let mut fields = Vec::new();
+        while let Some((n, rest)) = input.split_first_chunk::<4>() {
+            let (field, rest) = rest.split_at(u32::from_le_bytes(*n) as usize);
+            fields.push(String::from_utf8(field.to_vec()).unwrap());
+            input = rest;
+        }
+        let old: Vec<_> = (fields[1..].iter())
+            .map(|f| (Label::name(&name(f)), leaf_digest(f.as_bytes())))
+            .collect();
+        let root = node_digest(&old).to_hex();
+        assert!(fields.iter().any(|f| f.contains(from)), "{from}");
+        fields.iter_mut().for_each(|f| *f = f.replace(from, to));
+        let new: Vec<_> = (fields[1..].iter())
+            .map(|f| (Label::name(&name(f)), leaf_digest(f.as_bytes())))
+            .collect();
+        fields[0] = fields[0].replace(&root, &node_digest(&new).to_hex());
+        let mut out = bytes[..41].to_vec();
+        for f in fields {
+            out.extend(u32::try_from(f.len()).unwrap().to_le_bytes());
+            out.extend(f.as_bytes());
+        }
+        let sum = sha256(&out[41..]);
+        out[5..37].copy_from_slice(sum.as_bytes());
+        out
+    }
+
+    fn name(record: &str) -> String {
+        let value: serde_json::Value = serde_json::from_str(record).unwrap();
+        value["cardDefId"].as_str().unwrap_or_default().to_owned()
+    }
+
+    // REQ-ING-014. Another version of the engine counts, names and dates things differently. That
+    // concerns no definition, so the database opens as before.
+    #[test]
+    fn a_database_of_another_engine_version_opens() {
+        let bytes = database();
+        let (engine, _) = whole(&bytes);
+        let newer = rewritten(
+            &bytes,
+            "\"vocabulary\":{",
+            "\"another\":1,\"vocabulary\":{\"more\":[],",
+        );
+        let counted = rewritten(&bytes, "\"autoParsed\":", "\"autoParsed\":1");
+        for bytes in [newer, counted] {
+            let (_, other, report, receipt) = steps(&bytes, None, 100, 1);
+            assert_eq!(report.accepted.len(), 3);
+            assert!(receipt.is_some());
+            same(&engine, &other);
+            same(&engine, &whole(&bytes).0);
+        }
+    }
+
+    // REQ-ING-008, REQ-ING-014. What this version can't read concerns one card. It keeps its name
+    // for the decks that have it, never plays, and a receipt doesn't change that.
+    #[test]
+    fn a_card_of_another_version_is_set_aside_alone() {
+        let bytes = database();
+        let (engine, _) = whole(&bytes);
+        let old = format!("\"cardDefId\":\"{ID}\",");
+        let odd = rewritten(&bytes, &old, &format!("{old}\"aNewMember\":1,"));
+        let receipt = steps(&odd, None, 1, 1).3;
+        for receipt in [None, receipt.as_deref()] {
+            let (_, other, report, again) = steps(&odd, receipt, 1, 2);
+            assert_eq!(report.accepted.len(), 3);
+            assert!(again.is_some());
+            let card = other.card_definition(ID).unwrap();
+            assert_eq!(card.support_status, SupportStatus::Unsupported);
+            assert_eq!(
+                card.faces[0].name,
+                engine.card_definition(ID).unwrap().faces[0].name
+            );
+            assert!(card.faces.iter().all(|f| f.abilities.is_empty()));
+            assert_eq!(card.known_gaps.as_ref().unwrap().len(), 1);
+            assert_eq!(other.card_definition(OTHER), engine.card_definition(OTHER));
+            assert_eq!(whole(&odd).0.card_definition(ID), Some(card));
+        }
+        // Without readable characteristics nothing can stand for the card.
+        let gone = rewritten(&bytes, "\"digitalOnly\":false", "\"digitalOnly\":7");
+        assert!(steps(&gone, None, 1, 1).2.accepted.is_empty());
+        assert_eq!(
+            CompiledDatabase::decode(&gone).unwrap().set_aside().len(),
+            3
+        );
+        // A record that isn't even a named card is damage.
+        let bytes = rewritten(&bytes, "\"cardDefId\"", "\"cardDefIt\"");
+        let mut import = DatabaseImport::new(bytes).unwrap();
+        assert!((0..100).any(|_| import.advance(100).is_err()));
+    }
+
+    /// The sample database with other names for some of its cards.
+    fn renamed(names: &[(&str, &str)]) -> Vec<u8> {
+        let mut build = sample();
+        for (id, name) in names {
+            let mut d = build.definitions[*id].clone();
+            d.faces[0].name = (*name).into();
+            build.definitions.insert((*id).into(), d.seal().unwrap());
+        }
+        encode(
+            &build,
+            &Printings::from([(ID.into(), ["test".into()].into())]),
+        )
+        .unwrap()
+    }
+
+    fn updated(
+        bytes: &[u8],
+        update: &[u8],
+        receipt: Option<&str>,
+    ) -> (DatabaseImport, UpdateSummary) {
+        let mut import = DatabaseImport::new(bytes.to_vec()).unwrap();
+        if let Some(receipt) = receipt {
+            import.use_receipt(receipt);
+        }
+        let summary = import
+            .use_update(&CardUpdate::read(update).unwrap())
+            .unwrap();
+        (import, summary)
+    }
+
+    // REQ-ING-017. One file serves every database it was made from, twice is once, and a newer
+    // definition stays.
+    #[test]
+    fn an_update_replaces_only_what_it_knows() {
+        let first = renamed(&[]);
+        let second = renamed(&[(ID, "Second")]);
+        let third = renamed(&[(ID, "Third"), (OTHER, "Other")]);
+        let newer = renamed(&[(ID, "Newer")]);
+        let update = CardUpdate::between(&third, &[&first, &second])
+            .unwrap()
+            .unwrap();
+        assert!(update.len() < third.len());
+        assert_eq!(CardUpdate::between(&third, &[&third]).unwrap(), None);
+        let read = |bytes: &[u8]| CompiledDatabase::decode(bytes).unwrap();
+        for old in [&first, &second] {
+            let (import, summary) = updated(old, &update, None);
+            assert_eq!((summary.replaced, summary.added, summary.kept), (2, 0, 0));
+            let bytes = import.database().unwrap().to_vec();
+            assert_eq!(read(&bytes), read(&third));
+            let (again, summary) = updated(&bytes, &update, None);
+            assert_eq!((summary.replaced, summary.current), (0, 2));
+            assert_eq!(again.database(), Some(&bytes[..]));
+        }
+        let (import, summary) = updated(&newer, &update, None);
+        assert_eq!((summary.replaced, summary.kept), (1, 1));
+        let bytes = import.database().unwrap();
+        assert_eq!(read(bytes).cards()[0].faces[0].name, "Newer");
+        let mut small = sample();
+        small.definitions.remove(OTHER);
+        let small = encode(&small, &Printings::new()).unwrap();
+        let (import, summary) = updated(&small, &update, None);
+        assert_eq!((summary.replaced, summary.added), (1, 1));
+        assert_eq!(read(import.database().unwrap()), read(&third));
+    }
+
+    // REQ-ING-017, REQ-ING-014. With a receipt only the changed cards are checked, and the engine
+    // ends up the same as after a full import of the same bytes.
+    #[test]
+    fn a_receipt_outlives_an_update() {
+        let bytes = database();
+        let receipt = steps(&bytes, None, 100, 1).3.unwrap();
+        let old = format!("\"cardDefId\":\"{ID}\",");
+        let broken = rewritten(&bytes, &old, &format!("{old}\"aNewMember\":1,"));
+        let broken_receipt = steps(&broken, None, 100, 1).3.unwrap();
+        let new = renamed(&[(ID, "Second")]);
+        let update = CardUpdate::between(&new, &[&bytes, &broken])
+            .unwrap()
+            .unwrap();
+        for (old, receipt) in [(&bytes, &receipt), (&broken, &broken_receipt)] {
+            let (mut import, _) = updated(old, &update, Some(receipt));
+            let bytes = import.database().unwrap().to_vec();
+            let mut tried = 0;
+            loop {
+                let p = import.advance(1).unwrap();
+                match p.step {
+                    ImportStep::Try => tried = p.total,
+                    ImportStep::Done => break,
+                    _ => {}
+                }
+            }
+            assert!(import.database().is_none());
+            assert!(tried < 3, "{tried}");
+            let (db, short) = import.finish().unwrap();
+            let mut engine = RulesEngine::new();
+            engine.register_card_database(db);
+            let (_, full, _, long) = steps(&bytes, None, 100, 1);
+            assert_eq!(short, long);
+            same(&engine, &full);
+            let (seen, again, ..) = steps(&bytes, short.as_deref(), 100, 1);
+            assert_eq!(seen.len(), 4);
+            same(&engine, &again);
+            assert_eq!(engine.card_definition(ID).unwrap().faces[0].name, "Second");
+        }
+    }
+
+    // REQ-ING-017, R12. An update is as untrusted as a database.
+    #[test]
+    fn a_damaged_update_changes_nothing() {
+        let bytes = renamed(&[]);
+        let update = CardUpdate::between(&renamed(&[(ID, "Second")]), &[&bytes]);
+        let update = update.unwrap().unwrap();
+        for i in 0..update.len() {
+            let mut bad = update.clone();
+            bad[i] ^= 1;
+            assert!(CardUpdate::read(&bad).is_err());
+            assert!(CardUpdate::read(&update[..i]).is_err());
+            // The digest alone doesn't make it one.
+            let sum = sha256(&bad[37..]);
+            bad[5..37].copy_from_slice(sum.as_bytes());
+            let Ok(bad) = CardUpdate::read(&bad) else {
+                continue;
+            };
+            let mut import = DatabaseImport::new(bytes.clone()).unwrap();
+            import.use_update(&bad).unwrap();
+            while import
+                .advance(100)
+                .is_ok_and(|p| p.step != ImportStep::Done)
+            {}
+        }
+        assert!(CardUpdate::read(&bytes).is_err());
+        assert!(DatabaseImport::new(update.clone()).is_err());
+        let update = CardUpdate::read(&update).unwrap();
+        let mut import = DatabaseImport::new(bytes.clone()).unwrap();
+        import.advance(1).unwrap();
+        assert!(import.use_update(&update).is_err());
+        let mut damaged = bytes;
+        *damaged.last_mut().unwrap() ^= 1;
+        let mut import = DatabaseImport::new(damaged).unwrap();
+        assert!(import.use_update(&update).is_err());
+    }
+
+    // REQ-ING-017. The command line.
+    #[test]
+    fn update_command() {
+        let dir = std::env::temp_dir().join(format!("fpup-cli-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = |name: &str| dir.join(name).into_os_string();
+        std::fs::write(path("a.fpdb"), renamed(&[])).unwrap();
+        std::fs::write(path("b.fpdb"), renamed(&[(ID, "Second")])).unwrap();
+        let run = |args: &[&str]| {
+            let args: Vec<_> = (args.iter())
+                .map(|a| {
+                    if a.starts_with("--") {
+                        a.into()
+                    } else {
+                        path(a)
+                    }
+                })
+                .collect();
+            crate::artifact::run_update(&args, &mut Vec::new(), &mut Vec::new())
+        };
+        let good = [
+            "--new", "b.fpdb", "--old", "a.fpdb", "--old", "b.fpdb", "--out", "c.fpup",
+        ];
+        assert_eq!(run(&good), 0);
+        let update = std::fs::read(path("c.fpup")).unwrap();
+        assert_eq!(CardUpdate::read(&update).unwrap().len(), 1);
+        for bad in [
+            &good[..7],
+            &good[..6],
+            &["--new", "b.fpdb", "--out", "c.fpup"],
+            &["--new", "b.fpdb", "--old", "b.fpdb", "--out", "c.fpup"],
+            &["--new", "b.fpdb", "--old", "a.fpdb", "--out", "a.fpdb"],
+            &["--new", "none.fpdb", "--old", "a.fpdb", "--out", "c.fpup"],
+            &["--other", "b.fpdb"],
+        ] {
+            assert_eq!(run(bad), 2, "{bad:?}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

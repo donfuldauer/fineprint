@@ -49,6 +49,7 @@ const LIMIT: u64 = 100_000;
 /// Rounds of passes in a proposal. The engine drops those that the turn has no use for.
 const ROUNDS: usize = 16;
 const LONGEST_PROPOSAL: usize = 256;
+const IDLE: &str = "No card database is being read.";
 /// Time that one call of an import should take, so that it can stop soon.
 const PIECE: Duration = Duration::from_millis(50);
 
@@ -102,6 +103,10 @@ pub enum Request {
         database: Vec<u8>,
         receipt: String,
     },
+    /// Puts a card update into the database, before the first work on it.
+    Update(Vec<u8>),
+    /// The database with its update, before the first work on it.
+    Pending,
     /// Goes on reading for about this long.
     Work(Duration),
     /// What the engine doesn't know yet about these cards.
@@ -601,6 +606,8 @@ impl MatchHost {
             Request::Begin { database, receipt } => {
                 self.begin(&database, &receipt).map(Reply::Data)
             }
+            Request::Update(update) => self.update(&update).map(Reply::Data),
+            Request::Pending => self.pending().map(Reply::Bytes),
             Request::Work(time) => self.work(time).map(Reply::Data),
             Request::Gaps(ids) => self
                 .gaps(ids.iter().map(String::as_str))
@@ -655,13 +662,28 @@ impl MatchHost {
         Ok(progress(&now))
     }
 
-    /// Goes on reading until the time is up. The last answer also has `formats: [{ id, min, max }]`
-    /// and `receipt`, and only then the new cards are in use.
+    /// Puts a card update into a database that [`begin`](Self::begin) has just taken. The answer also
+    /// has `update: { replaced, added, current, kept }`, which count cards.
+    pub fn update(&mut self, update: &[u8]) -> Result<Value, String> {
+        let import = self.import.as_mut().ok_or(IDLE)?;
+        let now = import.engine.bytes("updateCardDatabase", update)?;
+        import.step = now["step"].clone();
+        let mut out = progress(&now);
+        out["update"] = now["update"].clone();
+        Ok(out)
+    }
+
+    /// The updated database, which the client keeps in place of the old one.
+    pub fn pending(&mut self) -> Result<Vec<u8>, String> {
+        let import = self.import.as_ref().ok_or(IDLE)?;
+        import.engine.export("cardDatabase", 0)
+    }
+
+    /// Goes on reading until the time is up. The last answer also has `formats: [{ id, min, max }]`,
+    /// `receipt` and `aside`, the number of cards that need an update before this engine can use
+    /// them. Only then the new cards are in use.
     pub fn work(&mut self, time: Duration) -> Result<Value, String> {
-        let mut import = self
-            .import
-            .take()
-            .ok_or("No card database is being read.")?;
+        let mut import = self.import.take().ok_or(IDLE)?;
         let start = Instant::now();
         loop {
             let before = Instant::now();
@@ -710,6 +732,7 @@ impl MatchHost {
         let mut out = progress(done);
         out["formats"] = formats.into();
         out["receipt"] = done["receipt"].clone();
+        out["aside"] = list(&done["setAside"]).len().into();
         Ok(out)
     }
 

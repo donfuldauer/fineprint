@@ -105,6 +105,13 @@ The build checks every definition again. `readingProblems` in the report must be
 the number of complete cards with the one before; it must not fall. Give the user the new numbers,
 the file and the lines that were left out.
 
+If the user already has an older database, also make a card update, which is a fraction of the size
+and keeps their saved decks. Name every older database that is still around:
+
+```sh
+target/release/fineprint-ingest update --new <cards.fpdb> --old <older.fpdb>... --out <cards.fpup>
+```
+
 ## Models
 
 Speed comes from many small batches on fast models, not from a strong model that thinks longer.

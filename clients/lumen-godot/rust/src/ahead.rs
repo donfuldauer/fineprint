@@ -28,7 +28,7 @@ pub trait Host {
 /// A match host that remembers its card database.
 pub struct Durable {
     host: MatchHost,
-    database: Vec<u8>,
+    pub(crate) database: Vec<u8>,
     receipt: String,
     /// The database that is being read.
     coming: Vec<u8>,
@@ -59,6 +59,11 @@ impl Host for Durable {
                 let first = self.host.begin(&database, &receipt)?;
                 self.coming = database;
                 first
+            }
+            Request::Update(update) => {
+                let now = self.host.update(&update)?;
+                self.coming = self.host.pending()?;
+                now
             }
             Request::Work(time) => self.host.work(time)?,
             other => return self.host.run(other),
@@ -102,6 +107,8 @@ impl<H: Host> Ahead<H> {
             request,
             Request::Load(_)
                 | Request::Begin { .. }
+                | Request::Update(_)
+                | Request::Pending
                 | Request::Work(_)
                 | Request::Gaps(_)
                 | Request::Kinds(_)

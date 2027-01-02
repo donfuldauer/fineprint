@@ -53,7 +53,11 @@ ready during a match or while the deck builder holds an unsaved draft wait until
 The game keeps a copy of the imported files beside its settings and opens them again at the next start,
 which is faster than the first time. Should it take long, the loading screen offers to start with the
 showcase set. If the copy is damaged, the game starts with the showcase set and asks you to import the
-files again. **Use the showcase set** deletes the copy.
+files again. A newer version of the game opens the same copy. If some of its cards need a card update
+first, the settings say how many, and those have no abilities until then.
+
+**Card update** takes a small `.fpup` file that brings the imported cards up to date. Your saved decks
+stay, and cards that the update does not know are left alone. **Use the showcase set** deletes the copy.
 
 Lines that the engine can't read yet do nothing. Play counts the cards of the chosen decks that have such
 lines and lists them, and the enlarged card names them in the gallery and in a match.
