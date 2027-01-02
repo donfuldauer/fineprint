@@ -3,7 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 import { Plane, Raycaster, Vector2, Vector3 } from "three";
-import type { Answer, CardView, Deck, Integer, PendingChoice, PlayerView, View } from "@fineprint/wasm";
+import type { Answer, CardView, Deck, Integer, PendingChoice, PlayerView, UpdateSummary, View } from "@fineprint/wasm";
 import { createSound } from "../audio/index";
 import { BATTLEFIELDS } from "../battlefields/index";
 import { createCards, manaGlyph, setHaloPatterns, SLEEVES } from "../cards/index";
@@ -18,13 +18,13 @@ import { createDecision, createHud, createMenus } from "../ui/index";
 import type {
   Decision, DecisionContext, FormatInfo, Hud, HudState, ImportProgress, Loadout, MatchSetup, MenuScreen, Menus, MenuState, SeatState, Settings, TriggerInfo, UiDeps, ZoneName,
 } from "../ui/contract";
-import { engineProgress, HELD, READING } from "../ui/progress";
+import { asideText, count, engineProgress, HELD, READING } from "../ui/progress";
 import { gapLines, verdictText } from "../ui/reasons";
 import { createVfx } from "../vfx/index";
 import { deckLibrary } from "./deckLibrary";
 import { decksFor, describe, seatDecks } from "./formats";
 import { identify, narrate, SILENT, Sources } from "./narrate";
-import { forget, recall, remember, type Kept } from "./kept";
+import { forget, intact, recall, remember, type Kept } from "./kept";
 import { faceOf, homeOf, printed, readPack, unreadOf, words, type Collection } from "./pack";
 import {
   abilityText, brief, chosenModes, costLines, enterLines, madeMana, modeWords, onlyTrigger, parseTrigger, shownSide, UNKNOWN, type Ability,
@@ -108,6 +108,8 @@ export class App {
   private held: (Ready & { kept: Kept | null }) | null = null;
   private progress: ImportProgress | null = null;
   private notice = "";
+  /** The notice is good news. */
+  private good = false;
   /** Matches that are being set up. */
   private starting = 0;
   private storing: Promise<void> = Promise.resolve();
@@ -149,6 +151,7 @@ export class App {
       },
       preview: (what) => this.preview(what),
       importCollection: (db, decks) => void this.bring((signal) => this.pick(db, decks, signal)),
+      updateCollection: (update) => void this.bring((signal) => this.renew(update, signal)),
       cancelImport: () => this.cancelImport(),
       leaveBuilder: () => {
         if (this.progress?.held === "builder") this.release();
@@ -195,17 +198,20 @@ export class App {
   async boot(report: (step: string, progress?: ImportProgress, skip?: () => void) => void) {
     // Asked for early, so the first bars are ready when the first click unlocks sound.
     this.sound.scene("menu");
-    let problem = "";
-    if (this.query.has("watch") || !(await this.reopen(report).catch((error) => {
+    let problem = "", spoiled = false;
+    if (this.query.has("watch") || !(await this.reopen(report).catch(async (error) => {
       console.warn(error);
-      problem = "Your imported cards could not be opened. Import the files again in the settings.";
+      // Only damaged cards are worth nothing. Any others may open with another version.
+      const kept = await recall().catch(() => null);
+      spoiled = !kept || !(await intact(kept.database));
+      problem = spoiled ? "Your imported cards could not be opened. Import the files again in the settings."
+        : "Your imported cards could not be opened this time. They are still on this device, and the next start tries again.";
     }))) {
       report("Shuffling the showcase decks");
       const showcase = await this.showcaseSet();
       report("Waking the rules engine");
       this.swap(await this.prepare(showcase, new AbortController().signal, () => {}));
-      // The engine works, so it was the stored cards.
-      if (problem) this.keep(null);
+      if (spoiled) this.keep(null);
     }
     report("Raising the battlefield");
     this.stage.rig.move(menuPose(innerWidth / innerHeight), 0);
@@ -218,7 +224,7 @@ export class App {
         seats: (this.query.get("decks") ?? "0,1").split(",").map(Number).map((deck) => ({ human: false, deck, difficulty: "adept" as const })),
       });
     } else this.menus.show("home", this.state());
-    if (problem) this.tell(problem);
+    if (problem || this.notice) this.tell(problem || this.notice);
     this.loop();
   }
   /** Opens the cards of an earlier visit. False when there are none or the player does not want to wait. */
@@ -238,7 +244,11 @@ export class App {
       const collection = collect(kept);
       this.swap(await this.prepare(collection, signal, show));
       const receipt = collection.receipt ?? null;
-      if (receipt !== kept.receipt) this.storing = this.storing.then(() => remember({ ...kept, receipt })).catch(() => {});
+      if (receipt !== kept.receipt) {
+        this.storing = this.storing.then(() => remember({ ...kept, receipt })).catch(() => {});
+        // The first start with another version of the engine.
+        if (collection.aside) this.notice = asideText(collection.aside);
+      }
       return true;
     } catch (error) {
       if (signal.aborted) return false;
@@ -267,9 +277,14 @@ export class App {
     const host = connect(), stop = () => host.close();
     signal.addEventListener("abort", stop);
     try {
-      let at = await host.begin(next.database, next.receipt ?? null);
+      let at = await host.begin(next.database, next.receipt ?? null, next.update);
+      if (next.update) {
+        if (!at.database) throw new Error(at.update?.kept ? "This update is for other versions of your cards, so nothing was changed." : "Your cards already have this update.");
+        Object.assign(next, { database: at.database, changes: at.update, update: undefined });
+      }
       for (; at.step !== "DONE"; at = await host.work(SLICE)) report(engineProgress(at));
       next.receipt = at.receipt ?? null;
+      next.aside = at.aside;
       const formats = at.formats ?? [], checking = engineProgress(at);
       const playable: FormatInfo[] = [], ready = new Set<string>();
       const fit = next.pack.fit ??= new Map();
@@ -316,7 +331,8 @@ export class App {
     try {
       const { collection, kept } = await find(signal);
       const ready = await this.prepare(collection, signal, (progress) => this.follow(progress));
-      this.held = { ...ready, kept: kept && { ...kept, receipt: collection.receipt ?? null } };
+      const { database, receipt = null, home } = collection;
+      this.held = { ...ready, kept: kept && { ...kept, database, receipt, home } };
       this.release();
     } catch (error) {
       if (signal.aborted) return;
@@ -331,6 +347,18 @@ export class App {
     signal.throwIfAborted();
     const kept: Kept = { label: words(db.name.replace(/\.[^.]*$/, "")).slice(0, 60), database: new Uint8Array(bytes), decks: text, receipt: null };
     return { collection: collect(kept), kept };
+  }
+  /** The remembered cards with a card update. Their saved decks stay. */
+  private async renew(file: File, signal: AbortSignal) {
+    if (file.size > MAX_DATABASE) throw new Error(TOO_LARGE);
+    const now = this.collection;
+    const [bytes, kept] = await Promise.all([file.arrayBuffer(), this.storing.then(recall)]);
+    signal.throwIfAborted();
+    if (now.showcase || !kept) throw new Error("This device did not keep your cards, so they cannot be updated. Import the whole database instead.");
+    const collection: Collection = {
+      ...now, pack: { ...now.pack, fit: undefined }, database: kept.database, receipt: kept.receipt, update: new Uint8Array(bytes), changes: undefined,
+    };
+    return { collection, kept };
   }
   private cancelImport() {
     this.job?.abort();
@@ -355,6 +383,8 @@ export class App {
     this.follow(null);
     if (this.match) this.leave();
     else if (this.menus.visible) this.menus.update(this.state());
+    const { changes } = held.collection;
+    if (changes) this.tell(changedText(changes), true);
     this.keep(held.kept);
   }
   /** Remembers a collection for the next start, or forgets the last one. */
@@ -368,12 +398,14 @@ export class App {
   }
   private follow(progress: ImportProgress | null) {
     this.progress = progress;
-    this.menus.importing(progress, this.notice);
+    this.menus.importing(progress, this.notice, this.good);
   }
-  /** Tells how an import ended. The settings show it, and any other screen gets a message. */
-  private tell(notice: string) {
+  /** Tells how an import ended. The settings show it, and any other screen gets a message when something is wrong. */
+  private tell(notice: string, good = false) {
     this.notice = notice;
+    this.good = good;
     this.follow(this.progress);
+    if (good) return;
     if (!this.menus.visible) this.hud.toast(notice, "error");
     else if (this.menus.screen !== "settings") this.menus.error(notice);
   }
@@ -425,7 +457,7 @@ export class App {
         cards: async (list) => this.host!.gaps(list),
       },
       editor: this.editor, decks: pack.decks, decksFor: (format) => decksFor(pack, format), formats: this.formats,
-      cards: ids.map((id) => printed(id, pack, this.loadout)), collection: label,
+      cards: ids.map((id) => printed(id, pack, this.loadout)), collection: label, aside: this.collection.showcase ? null : this.collection.aside ?? 0,
       loadout: this.loadout, settings: this.settings, resumable: !!this.match && !this.match.over,
     };
   }
@@ -1393,10 +1425,12 @@ const COLOR: Record<string, string> = { WHITE: "W", BLUE: "U", BLACK: "B", RED: 
 const capital = (text: string) => text.slice(0, 1).toUpperCase() + text.slice(1);
 const TOO_LARGE = "These files are too large.";
 /** Picked files and stored ones go through the same checks. */
-function collect({ label, database, decks, receipt }: Kept): Collection {
+function collect({ label, database, decks, receipt, home }: Kept): Collection {
   if (database.byteLength > MAX_DATABASE || decks.length > MAX_DECKS) throw new Error(TOO_LARGE);
-  return { label: label.slice(0, 60), showcase: false, database, pack: readPack(JSON.parse(decks)), receipt };
+  return { label: label.slice(0, 60), showcase: false, database, pack: readPack(JSON.parse(decks)), receipt, home };
 }
+const changedText = ({ replaced, added }: UpdateSummary) =>
+  [replaced && count(replaced, "card") + " updated", added && count(added, "new card") + " added"].filter(Boolean).join(", ") + ".";
 const deckCards = (decks: Deck[]) => [...new Set(decks.flatMap((d) => [...d.main, ...d.sideboard].map((c) => c.cardDefId).concat(d.commandZone ?? [])))];
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 function delay(seconds: number, done: (self: { update(dt: number): void; dispose(): void }) => void) {

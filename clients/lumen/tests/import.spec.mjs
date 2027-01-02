@@ -35,11 +35,11 @@ async function open(page, query = "") {
   await page.goto("/?" + FAST + query);
   await page.locator("#loading").waitFor({ state: "detached", timeout: 120_000 });
 }
-async function choose(page) {
-  await button(page, /^Settings/).click();
-  const files = page.locator("input[type=file]");
-  await files.nth(0).setInputFiles({ name: "my_cards.fpdb", mimeType: "application/octet-stream", buffer: file("lumen.fpdb") });
-  await files.nth(1).setInputFiles({ name: "decks.json", mimeType: "application/json", buffer: file("lumen.json") });
+async function choose(page, database = file("lumen.fpdb")) {
+  const settings = button(page, /^Settings/);
+  if (await settings.isVisible()) await settings.click();
+  await page.getByLabel("Card database").setInputFiles({ name: "my_cards.fpdb", mimeType: "application/octet-stream", buffer: database });
+  await page.getByLabel("Deck list").setInputFiles({ name: "decks.json", mimeType: "application/json", buffer: file("lumen.json") });
 }
 /** Reads or replaces what the browser keeps. The app has opened the storage before. */
 const stored = (page, put) => page.evaluate((put) => new Promise((resolve, reject) => {
@@ -109,6 +109,63 @@ test("REQ-API-002, REQ-NFR-003: imported cards are remembered until the showcase
   await page.reload();
   await page.locator("#loading").waitFor({ state: "detached", timeout: 120_000 });
   await expect(inUse(page)).toHaveText("Showcase set");
+});
+
+test("REQ-ING-017: a card update renews the imported cards and keeps the saved decks", async ({ page }) => {
+  const extra = (name) => ({ name, mimeType: "application/octet-stream", buffer: readFileSync(new URL("data/" + name, import.meta.url)) });
+  const update = page.getByLabel("Card update"), note = page.locator(".card .alert[role=alert]");
+  await open(page);
+  await button(page, /^Settings/).click();
+  // The showcase set takes none.
+  await expect(update).toHaveCount(0);
+  await choose(page, extra("earlier.fpdb").buffer);
+  await button(page, "Import").click();
+  await expect(page.getByText("In use: My Cards")).toBeVisible();
+  await expect.poll(() => stored(page)).toEqual(KEPT);
+  await button(page, "Back to the main menu").click();
+  await button(page, /^Deck builder/).click();
+  await button(page, "New deck").click();
+  const builder = page.getByRole("dialog", { name: "Deck builder", exact: true });
+  await builder.getByLabel("Deck name").fill("Kept deck");
+  await button(builder, "Save deck").click();
+  await expect.poll(() => page.evaluate(() => Object.values(localStorage).some((v) => v.includes("Kept deck")))).toBe(true);
+  await button(builder, "Close deck builder").click();
+  await button(page, "Back to the main menu").click();
+  await button(page, /^Settings/).click();
+  await update.setInputFiles({ ...extra("lumen.fpup"), buffer: Buffer.from("no update") });
+  await expect(note).toContainText("not a card update");
+  await expect(page.getByText("In use: My Cards")).toBeVisible();
+  await update.setInputFiles(extra("lumen.fpup"));
+  await expect(note).toHaveText("1 card updated.");
+  await expect(note).toHaveClass(/good/);
+  await expect(page.getByText("In use: My Cards")).toBeVisible();
+  await expect.poll(() => stored(page)).toEqual(KEPT);
+  for (const again of [false, true]) {
+    if (again) {
+      await page.reload();
+      await page.locator("#loading").waitFor({ state: "detached", timeout: 120_000 });
+      await expect(inUse(page)).toHaveText("My Cards");
+      await button(page, /^Settings/).click();
+      await update.setInputFiles(extra("lumen.fpup"));
+      await expect(note).toHaveText("Your cards already have this update.");
+    }
+    await button(page, "Back to the main menu").click();
+    await button(page, /^Deck builder/).click();
+    await expect(page.getByText("Kept deck").first()).toBeVisible();
+    await button(page, "Back to the main menu").click();
+    if (!again) await button(page, /^Settings/).click();
+  }
+});
+
+test("REQ-ING-014: cards that are whole but do not open stay on the device", async ({ page }) => {
+  await open(page);
+  const whole = { label: "Whole", database: [...file("lumen.fpdb")], decks: "{}", receipt: null };
+  await stored(page, whole);
+  await page.reload();
+  await page.locator("#loading").waitFor({ state: "detached", timeout: 120_000 });
+  await expect(page.getByRole("alert")).toContainText("They are still on this device");
+  await expect(inUse(page)).toHaveText("Showcase set");
+  expect(await stored(page)).toEqual({ label: "Whole", receipt: "object" });
 });
 
 test("REQ-API-002: a damaged or partly cleared store falls back to the showcase set with a message", async ({ page }) => {

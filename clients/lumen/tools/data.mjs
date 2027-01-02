@@ -12,9 +12,12 @@ const root = new URL("../../../", import.meta.url);
 if (!process.argv.includes("--copy")) {
   execFileSync("cargo", ["run", "--locked", "-p", "xtask", "--", "lumen-db"], { cwd: fileURLToPath(root), stdio: "inherit" });
 }
-const target = new URL("../public/data/", import.meta.url);
-mkdirSync(target, { recursive: true });
-for (const file of ["lumen.fpdb", "lumen.json"]) {
-  copyFileSync(new URL(`target/lumen/${file}`, root), new URL(file, target));
-  console.log(`public/data/${file}`);
+// An earlier database and its card update are only for the tests, so they stay out of the app.
+for (const [folder, files] of [["public/data/", ["lumen.fpdb", "lumen.json"]], ["tests/data/", ["earlier.fpdb", "lumen.fpup"]]]) {
+  const target = new URL("../" + folder, import.meta.url);
+  mkdirSync(target, { recursive: true });
+  for (const file of files) {
+    copyFileSync(new URL(`target/lumen/${file}`, root), new URL(file, target));
+    console.log(folder + file);
+  }
 }

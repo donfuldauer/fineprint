@@ -6659,3 +6659,12 @@ Change:
 - **Names, fights and control:** HAS_NAME `names` (1 to 1000, sorted, distinct); event WON_FIGHT; `native.control.play_card`; `native.spell.cast_face_down`. Control of a player can last for the resolution of a spell, with its own encoding tag.
 - **Decks:** `DeckSubmission.leaderColors` and `cardColors` (ZONE_RULE DECK_COLORS) are optional; without them the submission keeps its form.
 - **Reason:** the last card lines that no reader and no written definition could express. Definitions without these shapes keep their form and hash.
+
+## CR-411 — Databases that outlive the engine, and card updates
+Requested by: api host and bindings (REQ-ING-014, REQ-ING-017, REQ-API-002)   Kind: additive   Status: open
+Change:
+- **Reading:** the derived parts of a database's manifest (vocabulary, counts, coverage) no longer have to equal those of the running engine. A card that the engine can't use is set aside alone instead of refusing the file. Files and hashes keep their form.
+- **Card update:** new file `*.fpup`: `FPUP\x01`, the SHA-256 of the rest, a canonical JSON with `replaces` (definition hashes by card) and `evidence`, then the changed definitions as in a database.
+- **Engine API:** `updateCardDatabase(update)` and `pendingCardDatabase()` between `beginCardDatabase` and the first `continueCardDatabase`. An import step has `update` (counts, or null) and, when done, `setAside`.
+- **Tool:** `fineprint-ingest update`.
+- **Reason:** every new engine refused the databases of the one before, so players had to import everything again.

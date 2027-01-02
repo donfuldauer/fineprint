@@ -37,6 +37,12 @@ var database := PackedByteArray()
 var texts := ""
 ## Of the engine, for the next time that it reads this database. Empty when there is none.
 var receipt := ""
+## Names the saved decks. Updated cards keep the one that they had.
+var home := ""
+## Cards that this version of the engine can't use without a card update.
+var aside := 0
+## { replaced, added, current, kept } of the card update that it was opened with, or empty.
+var changes := {}
 ## Names of the engine for its steps.
 var _steps: Array = WORDS.keys()
 var _table := {}
@@ -74,11 +80,27 @@ func open_kept(parent: Node) -> String:
 	if kept.is_empty():
 		problem = DAMAGED
 		return ""
+	_take(kept)
+	await _open(parent, kept.receipt)
+	return kept.receipt
+
+## await. The cards that CardStore keeps, with a card update of the player, which is untrusted.
+func open_update(parent: Node, path: String) -> void:
+	await _tell_files(parent)
+	if cancelled: return
+	var kept := CardStore.read()
+	if kept.is_empty(): problem = "This device did not keep your cards, so they cannot be updated. Import the whole database instead."
+	elif not FileAccess.file_exists(path): problem = "This file cannot be read."
+	elif FileAccess.get_size(path) > MOST_DATABASE: problem = "This file is too large."
+	else:
+		_take(kept)
+		await _open(parent, kept.receipt, FileAccess.get_file_as_bytes(path))
+
+func _take(kept: Dictionary) -> void:
 	label = kept.label
 	texts = kept.texts
 	database = kept.database
-	await _open(parent, kept.receipt)
-	return kept.receipt
+	home = kept.home
 
 func drop_files() -> void:
 	database = PackedByteArray()
@@ -89,7 +111,7 @@ func close() -> void:
 	host = null
 
 ## `given` is the receipt of an earlier import, and only ever comes from CardStore.
-func _open(parent: Node, given := "") -> void:
+func _open(parent: Node, given := "", update := PackedByteArray()) -> void:
 	pack = CardPack.parse(texts)
 	problem = pack.problem
 	if problem: return
@@ -97,6 +119,8 @@ func _open(parent: Node, given := "") -> void:
 	host.name = "Engine"
 	parent.add_child(host, true)
 	var reply: LumenReply = await host.wait(host.begin_database(database, given))
+	if update and reply.ok() and not cancelled: reply = await _update(update)
+	if problem: return close()
 	while reply.ok() and not cancelled and not reply.value.has("formats"):
 		var now: Dictionary = reply.value
 		_steps = now.steps
@@ -105,13 +129,28 @@ func _open(parent: Node, given := "") -> void:
 	problem = reply.error
 	if problem == "" and not cancelled:
 		if reply.value.receipt is String: receipt = reply.value.receipt
+		aside = reply.value.aside
 		_steps = reply.value.steps
 		_tell(DECKS)
 		await _find_formats(reply.value.formats)
 	if problem or cancelled: close()
 	else:
-		pack.load_decks(SaveFile.path + "." + database.slice(5, 37).hex_encode() + ".decks.json")
+		if home == "": home = CardStore.digest(database)
+		pack.load_decks(SaveFile.path + "." + home + ".decks.json")
 		await _check_saved()
+
+## await. Changes the database before the engine reads it. Answers where the import stands.
+func _update(update: PackedByteArray) -> LumenReply:
+	var reply: LumenReply = await host.wait(host.update_database(update))
+	if not reply.ok() or cancelled: return reply
+	changes = reply.value.update
+	if changes.replaced + changes.added == 0:
+		problem = "This update is for other versions of your cards, so nothing was changed." if changes.kept else "Your cards already have this update."
+		return reply
+	var bytes: LumenReply = await host.wait(host.pending_database())
+	if not bytes.ok(): return bytes
+	database = bytes.value
+	return reply
 
 ## await. The engine may think otherwise than when a deck was saved.
 func _check_saved() -> void:

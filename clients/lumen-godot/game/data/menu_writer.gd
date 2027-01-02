@@ -19,6 +19,8 @@ static func write(collection: Collection, save: SaveFile, resumable: bool) -> Ui
 	out.deck_gaps = collection.deck_gaps
 	out.formats = collection.formats
 	out.collection = collection.label
+	out.imported = not collection.showcase
+	out.aside = collection.aside
 	out.loadout = save.loadout
 	out.settings = save.settings
 	out.resumable = resumable

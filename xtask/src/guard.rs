@@ -20,8 +20,8 @@
 //!
 //! # card-data (REQ-NFR-004, REQ-ARCH-001, REQ-NFR-007)
 //!
-//! File-name checks apply to every path: a tracked file is rejected when it ends in `.fpdb` or
-//! `.cr.txt`, or its name matches a bulk-data shape (case-insensitive, see `BULK_NAMES`).
+//! File-name checks apply to every path: a tracked file is rejected when it ends in `.fpdb`,
+//! `.fpup` or `.cr.txt`, or its name matches a bulk-data shape (case-insensitive, see `BULK_NAMES`).
 //! Content checks are skipped under `docs/` and `.github/ISSUE_TEMPLATE`; elsewhere a file is
 //! rejected when it is a `.json` file with a rules text key (including import spellings), or has five or
 //! more lines that start with a rules-number shape (three digits, a dot, digits, optional
@@ -87,6 +87,7 @@ const BULK_NAMES: [(&str, &str); 10] = [
     ("allprintings", ".json"),
     ("allidentifiers", ".json"),
     ("", ".fpdb"),
+    ("", ".fpup"),
 ];
 
 /// Largest file whose content is scanned by card-data.
@@ -252,7 +253,8 @@ fn card_data_exempt(path: &str) -> bool {
 /// REQ-NFR-004: path-only card-data checks (apply to every path, including exempt directories).
 pub fn check_card_data_path(path: &str) -> Vec<Violation> {
     let mut out = Vec::new();
-    if path.ends_with(".fpdb") {
+    let database = path.ends_with(".fpdb") || path.ends_with(".fpup");
+    if database {
         out.push(violation(
             path,
             None,
@@ -268,7 +270,7 @@ pub fn check_card_data_path(path: &str) -> Vec<Violation> {
     }
     let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
     for (prefix, suffix) in BULK_NAMES {
-        if name.starts_with(prefix) && name.ends_with(suffix) && !path.ends_with(".fpdb") {
+        if name.starts_with(prefix) && name.ends_with(suffix) && !database {
             out.push(violation(
                 path,
                 None,
@@ -1608,6 +1610,7 @@ mod tests {
     #[test]
     fn req_nfr_004_card_data_violations() {
         assert_eq!(data_violations("x.fpdb", ""), 1);
+        assert_eq!(data_violations("x.fpup", ""), 1);
         assert_eq!(data_violations("a/b.cr.txt", ""), 1);
         assert_eq!(
             data_violations(&format!("scryfall-{}-20260101.json", "default-cards"), "{}"),

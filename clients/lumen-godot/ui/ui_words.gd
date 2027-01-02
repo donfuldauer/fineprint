@@ -169,6 +169,19 @@ static func import_count(progress: UiTypes.ImportProgress) -> String:
 ## Why an import that is done isn't in use yet.
 static func import_waits(progress: UiTypes.ImportProgress) -> String: return "The new cards will be used when you %s." % progress.waiting
 
+## What an import says about the cards that the engine has set aside.
+static func aside(n: int) -> String:
+	return "%s %s a card update for this version of Lumen. All other cards work as before." % [_count(n, "card"), "needs" if n == 1 else "need"]
+
+## "1,446 cards updated, 3 new cards added."
+static func changes(made: Dictionary) -> String:
+	var out := PackedStringArray()
+	if made.replaced: out.append(_count(made.replaced, "card") + " updated")
+	if made.added: out.append(_count(made.added, "new card") + " added")
+	return ", ".join(out) + "."
+
+static func _count(n: int, what: String) -> String: return "%s %s%s" % [grouped(n), what, "" if n == 1 else "s"]
+
 static func grouped(n: int) -> String:
 	var out := str(n)
 	for at in range(out.length() - 3, 0, -3): out = out.insert(at, ",")

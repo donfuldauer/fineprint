@@ -246,6 +246,7 @@ fn req_nfr_002_invalid_wire_values_fail_closed() {
             "loadReplayLog",
             "deserializeState",
             "registerCardDatabase",
+            "updateCardDatabase",
             "other",
         ] {
             assert!(e.bytes(method, &bytes).is_err(), "{method}");
@@ -803,7 +804,7 @@ fn req_api_005_replay_lists_unpinned_definitions() {
 
 #[test]
 fn req_ing_014_database_import_in_steps() {
-    use fineprint_core::api::artifact::{CompiledDatabase, Printings};
+    use fineprint_core::api::artifact::{CardUpdate, CompiledDatabase, Printings};
     let (_, _, cards) = vector();
     let cards: BTreeMap<String, CardDefinitionDSL> = cards
         .as_array()
@@ -815,14 +816,17 @@ fn req_ing_014_database_import_in_steps() {
             (d.card_def_id.clone(), d.seal().unwrap())
         })
         .collect();
-    let bytes = CompiledDatabase::encode(
-        &cards,
-        &Printings::new(),
-        &BTreeMap::new(),
-        BTreeMap::new(),
-        |_| Ok(Vec::new()),
-    )
-    .unwrap();
+    let encode = |cards| {
+        CompiledDatabase::encode(
+            cards,
+            &Printings::new(),
+            &BTreeMap::new(),
+            BTreeMap::new(),
+            |_| Ok(Vec::new()),
+        )
+        .unwrap()
+    };
+    let bytes = encode(&cards);
     let total = |e: &mut Engine| {
         e.call("getEngineInfo", json!([])).unwrap()["cardCoverage"]["cardsTotal"].clone()
     };
@@ -868,4 +872,41 @@ fn req_ing_014_database_import_in_steps() {
     assert!(e.call("continueCardDatabase", json!([1000])).is_err());
     assert!(e.call("continueCardDatabase", json!([1])).is_err());
     assert_eq!(total(&mut e), 0);
+
+    // REQ-ING-017. An update goes in before the first step, and the client gets the new file.
+    let mut newer = cards.clone();
+    let (id, d) = newer.iter_mut().next().unwrap();
+    d.faces[0].name.push_str(" Renewed");
+    let (id, name) = (id.clone(), d.faces[0].name.clone());
+    *d = d.clone().seal().unwrap();
+    let newer = encode(&newer);
+    let update = CardUpdate::between(&newer, &[&bytes]).unwrap().unwrap();
+    assert!(e.bytes("updateCardDatabase", &update).is_err());
+    assert!(e.export("cardDatabase", 0).is_err());
+    let first = e.bytes("beginCardDatabase", &bytes).unwrap();
+    assert!(first["update"].is_null() && first["setAside"].is_null());
+    assert_eq!(e.export("cardDatabase", 0).unwrap(), bytes);
+    assert!(e.bytes("updateCardDatabase", &bytes).is_err());
+    e.call(
+        "configureCardDatabase",
+        json!([{"receipt": full["receipt"]}]),
+    )
+    .unwrap();
+    let step = e.bytes("updateCardDatabase", &update).unwrap();
+    assert_eq!(
+        step["update"],
+        json!({"replaced": 1, "added": 0, "current": 0, "kept": 0})
+    );
+    assert_eq!(e.export("cardDatabase", 0).unwrap(), newer);
+    let done = loop {
+        let step = e.call("continueCardDatabase", json!([1000])).unwrap();
+        if step["step"] == "DONE" {
+            break step;
+        }
+        assert!(e.export("cardDatabase", 0).is_err() || step["step"] == "VERIFY");
+    };
+    assert_eq!(done["setAside"], json!([]));
+    assert_eq!(done["update"], step["update"]);
+    let card = e.call("getCardDefinition", json!([id])).unwrap();
+    assert_eq!(card["faces"][0]["name"], name);
 }

@@ -18,7 +18,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "artifact/import.rs"]
 mod import;
+#[path = "artifact/reading.rs"]
+mod reading;
+#[path = "artifact/update.rs"]
+mod update;
 pub use import::{CheckedDatabase, Crew, DatabaseImport, ImportProgress, ImportStep};
+use reading::{Header, Row};
+pub use update::{CardUpdate, UpdateSummary};
 
 const MAGIC: &[u8] = b"FPDB\x02";
 /// Upper bound for v2 database input (bytes).
@@ -263,9 +269,18 @@ fn field<'a>(input: &mut &'a [u8], limit: usize) -> Result<&'a [u8], String> {
 pub struct CompiledDatabase {
     pub(super) manifest: Manifest,
     pub(super) cards: Vec<CardDefinitionDSL>,
+    /// Cards that this engine can't use as they are in the file, with the reason.
+    pub(super) aside: BTreeMap<String, String>,
 }
 
 impl CompiledDatabase {
+    /// The cards that this engine can't use as they are in the file, by cardDefId, with the
+    /// reason. They have no abilities and are `UNSUPPORTED`.
+    #[must_use]
+    pub fn set_aside(&self) -> &BTreeMap<String, String> {
+        &self.aside
+    }
+
     /// Borrow the validated coverage, tokens, vocabulary and evidence.
     #[must_use]
     pub fn manifest(&self) -> &Manifest {
@@ -301,6 +316,9 @@ impl CompiledDatabase {
             }
             let bytes = checked(d.to_canonical_json())?;
             checked(CardDefinitionDSL::from_json(&bytes))?;
+            if d.source.rules_baseline != crate::format::RULES_BASELINE {
+                return Err("incompatible rules baseline".into());
+            }
             leaves.push((Label::name(key), leaf_digest(&bytes)));
             append(&mut records, &bytes, MAX_ROW)?;
         }
@@ -314,7 +332,9 @@ impl CompiledDatabase {
                 Ok((id.clone(), texts))
             })
             .collect::<Result<_, String>>()?;
-        let manifest = Manifest::assemble(cards.values(), &leaves, sets.clone(), tests, stale)?;
+        let header = Header::new(sets.clone(), tests, stale);
+        header.evidence(cards.values())?;
+        let manifest = Manifest::assemble(cards.values(), &leaves, header)?;
         let mut payload = Vec::new();
         append(
             &mut payload,
@@ -369,116 +389,68 @@ impl CompiledDatabase {
         if checksum != digest.as_bytes() || !verify(digest.as_bytes(), signature) {
             return Err("database digest or signature mismatch".into());
         }
-        let header = field(&mut input, MAX_DATABASE_BYTES)?;
-        let manifest: Manifest = checked(serde_json::from_slice(header))?;
-        if checked(to_canonical_vec(&manifest))? != header {
-            return Err("noncanonical manifest".into());
-        }
+        let mut header = Header::read(field(&mut input, MAX_DATABASE_BYTES)?)?;
         let mut cards: Vec<CardDefinitionDSL> = vec![];
+        let mut aside = BTreeMap::new();
         let mut leaves = vec![];
+        let mut last = String::new();
         while !input.is_empty() {
-            if cards.len() >= MAX_CARDS {
+            if leaves.len() >= MAX_CARDS {
                 return Err("too many definitions".into());
             }
             let bytes = field(&mut input, MAX_ROW)?;
-            let card = checked(CardDefinitionDSL::from_canonical_json(bytes))?;
-            follows(&card, cards.last())?;
-            leaves.push((Label::name(&card.card_def_id), leaf_digest(bytes)));
-            cards.push(card);
+            let row = Row::read(bytes)?;
+            follows(&row.id, &last)?;
+            leaves.push((Label::name(&row.id), leaf_digest(bytes)));
+            last.clone_from(&row.id);
+            row.sort_into(&mut cards, &mut aside);
         }
-        let manifest = manifest.confirmed(&cards, &leaves)?;
-        Ok(Self { manifest, cards })
+        header.confirm(&cards, &leaves, &aside)?;
+        let manifest = Manifest::assemble(cards.iter(), &leaves, header)?;
+        Ok(Self {
+            manifest,
+            cards,
+            aside,
+        })
     }
 }
 
-/// Checks that `card` comes after `last`.
-fn follows(card: &CardDefinitionDSL, last: Option<&CardDefinitionDSL>) -> Result<(), String> {
-    if card.card_def_id.is_empty() || last.is_some_and(|prev| prev.card_def_id >= card.card_def_id)
-    {
+/// Checks that the record of `id` comes after that of `last`, which is empty before the first one.
+fn follows(id: &str, last: &str) -> Result<(), String> {
+    if id <= last {
         return Err("noncanonical database record".into());
     }
     Ok(())
 }
 
 impl Manifest {
-    /// This manifest, if it is the one of these definitions.
-    fn confirmed(
-        mut self,
-        cards: &[CardDefinitionDSL],
-        leaves: &[(Label, Digest)],
-    ) -> Result<Self, String> {
-        let expected = Self::assemble(
-            cards.iter(),
-            leaves,
-            self.sets.clone(),
-            self.tests.clone(),
-            self.stale.clone(),
-        )?;
-        // Signed headers can omit the native breakdown. Fill
-        // only the missing extension, after verifying the original bytes.
-        if self.coverage.native_usage.is_none() {
-            self.coverage
-                .native_usage
-                .clone_from(&expected.coverage.native_usage);
-        }
-        if self != expected {
-            return Err("inconsistent database manifest".into());
-        }
-        Ok(self)
-    }
-
+    /// The manifest of these definitions. What a file says about its contents beyond `header` is
+    /// for people who look into it: another version of the engine counts and names differently.
     fn assemble<'a>(
         cards: impl Iterator<Item = &'a CardDefinitionDSL> + Clone,
         leaves: &[(Label, Digest)],
-        sets: Printings,
-        tests: BTreeMap<String, Vec<String>>,
-        stale: BTreeMap<String, String>,
+        header: Header,
     ) -> Result<Self, String> {
         let mut tokens = vec![];
         let mut counts = StatusCounts::default();
-        let mut known = BTreeSet::new();
         for card in cards.clone() {
-            let id = &card.card_def_id;
-            known.insert(id);
             counts.add(card.support_status);
             if matches!(
                 card.layout,
                 LayoutBehavior::Token | LayoutBehavior::DfcToken
             ) {
-                tokens.push(id.clone());
+                tokens.push(card.card_def_id.clone());
             }
-            if card.source.rules_baseline != crate::format::RULES_BASELINE {
-                return Err("incompatible rules baseline".into());
-            }
-            if (card.support_status == SupportStatus::Verified) != tests.contains_key(id)
-                || tests.get(id).is_some_and(|s| s.is_empty())
-                || stale.get(id).is_some_and(|hash| {
-                    card.support_status != SupportStatus::Partial
-                        || hash.len() != 64
-                        || !hash.bytes().all(|b| b.is_ascii_hexdigit())
-                        || *hash == card.source.rules_text_hash
-                })
-            {
-                return Err("inconsistent card evidence".into());
-            }
-        }
-        if sets
-            .keys()
-            .chain(tests.keys())
-            .chain(stale.keys())
-            .any(|id| !known.contains(id))
-        {
-            return Err("unknown manifest card".into());
         }
         Ok(Self {
             root: node_digest(leaves).to_hex(),
             vocabulary: checked(RulesVocabulary::bundled())?.clone(),
             tokens,
             counts,
-            coverage: Breakdown::compute(cards, &sets),
-            sets,
-            tests,
-            stale,
+            coverage: Breakdown::compute(cards, &header.sets),
+            sets: header.sets,
+            tests: header.tests,
+            stale: header.stale,
         })
     }
 }
@@ -495,7 +467,7 @@ struct Base {
 
 fn base_of(
     card: &CardDefinitionDSL,
-    manifest: &Manifest,
+    header: &Header,
     ctx: &fineprint_dsl::lint::LintContext,
 ) -> Result<Base, super::RegistrationIssue> {
     use crate::support::{CardOverride, Change};
@@ -514,7 +486,7 @@ fn base_of(
             rules_text_hash: base.source.rules_text_hash.clone(),
             override_source: None,
             change: Change::TestsOnly,
-            tests: manifest
+            tests: header
                 .tests
                 .get(&id)
                 .ok_or_else(|| invalid("missing behavioral tests"))?
@@ -540,10 +512,10 @@ fn base_of(
         // override is eligible to survive the equality check below.
         base.source.origin = Origin::Parser;
         base.source.override_source = None;
-        if let Some(current) = manifest.stale.get(&id) {
+        if let Some(current) = header.stale.get(&id) {
             base.source.rules_text_hash = current.clone();
         }
-    } else if manifest.stale.contains_key(&id) {
+    } else if header.stale.contains_key(&id) {
         return Err(invalid("non-override marked stale"));
     }
     // Reading the record checked the hash of a definition that nothing changed here.

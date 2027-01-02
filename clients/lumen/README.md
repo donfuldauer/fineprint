@@ -73,6 +73,10 @@ presentation data get a generated picture and no invented text.
 - **Next start:** the browser keeps the files, so the cards open by themselves next time. The engine
   does not check them all again unless it or the file has changed. If the opening takes long, you can
   start with the showcase set instead. If the browser has no room, the settings say so.
+- **Card update:** once your own cards are in use, *Settings* also takes a small `.fpup` file that brings
+  them up to date. Your saved decks stay. Cards that an update does not know are left alone.
+- **After an update of Lumen** your cards open as before. If some of them need a card update first, the
+  settings say how many. Those have no abilities until then.
 - **Use the showcase set** goes back to the packaged cards and forgets the imported ones.
 - **Lines that are not read:** the play screen says how many cards of the chosen decks the engine
   does not fully read, and names the lines that do nothing. The enlarged card shows them too.

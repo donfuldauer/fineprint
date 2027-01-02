@@ -2,7 +2,7 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-import type { Answer, CardCatalog, CardView, ChoiceAdvice, Deck, DemoStackEntry, GameOver, ImportStepName, PendingChoice, View } from "@fineprint/wasm";
+import type { Answer, CardCatalog, CardView, ChoiceAdvice, Deck, DemoStackEntry, GameOver, ImportStepName, PendingChoice, UpdateSummary, View } from "@fineprint/wasm";
 import type { Difficulty } from "../ui/contract";
 
 export type DomainEvent = Record<string, unknown> & { type: string };
@@ -76,6 +76,12 @@ export interface LoadStep {
   formats?: HostFormat[];
   /** Only with DONE. Null when the next import of the same file must check everything. */
   receipt?: string | null;
+  /** Only with DONE. Cards without abilities until an update brings a definition that this engine can use. */
+  aside?: number;
+  /** Only from begin() with an update. */
+  update?: UpdateSummary;
+  /** Only from begin() with an update that changed something: the database to keep from now on. */
+  database?: Uint8Array;
 }
 export interface Preferences {
   autoPass: boolean;
@@ -109,8 +115,8 @@ export interface DeckCheck {
 }
 export interface HostApi {
   checkDeck(format: string, deck: Deck): DeckCheck;
-  /** Begins an import. The cards in use stay until work() returns DONE. `receipt` comes from an earlier import of the same file on this device. */
-  begin(database: Uint8Array, receipt: string | null): LoadStep;
+  /** Begins an import. The cards in use stay until work() returns DONE. `receipt` comes from an earlier import of the same file on this device. `update` is a card update for it. */
+  begin(database: Uint8Array, receipt: string | null, update?: Uint8Array): LoadStep;
   /** Goes on with the import for about this long. */
   work(milliseconds: number): LoadStep;
   /** A whole import in one call. */

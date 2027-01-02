@@ -189,7 +189,7 @@
 .file { position: relative; display: flex; align-items: center; gap: .8rem; padding: .55rem .9rem; min-height: var(--lx-touch); border-radius: 4px; background: rgb(6 5 9 / .45); box-shadow: 0 0 0 1px var(--lx-line); color: var(--lx-gold); cursor: pointer; }
 .file:hover, .file:focus-within { box-shadow: 0 0 0 1px var(--lx-gold); } .file .text { display: grid; color: var(--lx-ink); } .file small { color: var(--lx-dim); }
 .file input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
-.lx .alert { color: #ffb3a1; } .lx .alert:empty { display: none; }
+.lx .alert { color: #ffb3a1; } .lx .alert.good { color: var(--lx-good); } .lx .alert:empty { display: none; }
 .importing { display: grid; gap: .55rem; }
 .import-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: .3rem; }
 .import-steps li { display: flex; align-items: center; gap: .6rem; color: var(--lx-faint); } .import-steps .lx-icon { opacity: 0; color: var(--lx-good); }

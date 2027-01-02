@@ -12,6 +12,7 @@ ingest-cache/
 cr-cache/
 *.cr.txt
 *.fpdb
+*.fpup
 scryfall-*.json
 oracle-cards-*.json
 rulings-*.json

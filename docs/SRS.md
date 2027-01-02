@@ -46,6 +46,7 @@ The engine is a **standalone, UI-agnostic library and runtime** with a strictly 
 | Public API namespace (§13.2) | `FinePrint` (e.g. `FinePrint.IRulesEngine`) |
 | Offline card toolchain (§16) | `fineprint-ingest` |
 | Card database artifact (REQ-ING-014) | `*.fpdb` (`CardDatabaseArtifact`) |
+| Card update (REQ-ING-017) | `*.fpup` (`CardUpdate`) |
 | Puzzle/test scenario files (REQ-TEST-001) | `*.pzl` (unchanged) |
 | Replay logs (REQ-API-005) | `*.fpreplay` |
 
@@ -658,6 +659,10 @@ export interface IRulesEngine {
   beginCardDatabase(db: CardDatabaseArtifact, opts?: { receipt?: string; threads?: uint32; omitAccepted?: boolean }): ImportStep;
   continueCardDatabase(budget: uint32): ImportStep;
   cancelCardDatabase(): void;
+  /** Puts a card update into the database of an import that hasn't begun (REQ-ING-017). */
+  updateCardDatabase(update: CardUpdate): ImportStep;
+  /** The bytes of that database, for the client to keep in place of the old file. */
+  pendingCardDatabase(): CardDatabaseArtifact;
   /**
    * Client-supplied card definitions for cards the database marks UNSUPPORTED or PARTIAL,
    * or replacing a parsed definition (REQ-ING-007). Each is validated (REQ-ING-009) and
@@ -1360,7 +1365,17 @@ The engine SHALL NOT silently run a card with a definition that is missing or in
 * It is built by the client with `fineprint-ingest` and is **never distributed by Fine Print** (REQ-NFR-004). It is always separate from the engine binary (REQ-ARCH-001).
 * A full import checks the digest, every definition and every ability's smoke test. After it the engine MAY return a receipt that names the file's digest and the engine's own sources. A client that keeps the receipt with the file MAY pass it with the same bytes later, and the engine then repeats only the digest check. Anything else, including a receipt of another engine build, leads to the full import. A client SHALL NOT use a receipt that it received together with a file. Files with client overrides or behavioral tests get no receipt.
 * The number of threads and the size of the parts SHALL NOT change the result of an import.
+* A database written by another version of the engine SHALL open as long as its container format is the same. What the manifest derives from the definitions (vocabulary, counts, coverage) is computed anew and never a reason to refuse the file. The digest, the Merkle root and the evidence of the cards SHALL still agree.
+* A card that this engine can't use, because its definition no longer reads, no longer validates or fails its trial, SHALL be set aside alone: it stays registered under its name with its printed characteristics, without abilities, `UNSUPPORTED` and with a known gap, and the import lists it with the reason. If not even its characteristics can be read, it is listed and not registered. A behavioral suite that no longer passes costs the card its `VERIFIED` status only.
+* A client SHALL NOT delete a stored database because a new version of the engine can't use it or some of its cards. Only a damaged file may be dropped.
 * Clients that redistribute their databases are responsible for the terms that apply to the data in them (§1.3): Scryfall's terms for data obtained from Scryfall, and the Fan Content Policy for Wizards of the Coast card data. Fine Print's documentation SHALL say so.
+
+**REQ-ING-017 — Card updates.**
+* A card update (`*.fpup`) SHALL hold only the definitions that differ between a new database and one or more older ones, and SHALL be made from those databases by `fineprint-ingest update`. One file SHALL serve every older database it was made from.
+* It names, for each card, the hashes of the definitions that it replaces. A definition SHALL be replaced only if its hash is among them, and added only if the card is missing. Any other definition stays as it is, so an old update never undoes a newer one, and applying an update twice changes nothing.
+* The result SHALL be a complete database that passes the same checks as any other. Updated from a database that the update was made from, each card has the definition of the new one. With the receipt of the old database, only the changed cards, those that depend on other cards, and those set aside before need to be checked again.
+* A damaged update or database SHALL change nothing. Signed databases are not updated, since the signature would no longer hold.
+* An update is card data: REQ-NFR-004 and the last point of REQ-ING-014 apply to it as well.
 
 ### 16.4 Worked Example: Importing One Card End-to-End
 **Input** (Scryfall Oracle Cards record, abridged): an Omen card whose `layout` is `adventure`. Face 0 is `Creature — Dragon {5}{U}` with the text "Flying\nWard {2} (Whenever this creature becomes the target …)". Face 1 is `Instant — Omen {1}{U}` with the text "Tap up to one target creature. Draw a card. (Then shuffle this card into its owner's library.)".

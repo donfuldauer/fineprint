@@ -20859,3 +20859,23 @@ at the end of the last filter row.
 **Rationale:** An audit of every screen at desktop and phone sizes found words touching the
 outlines, and lists in which a player's row was the only one without a picture.
 **Alternatives:** Smaller words in the same buttons (harder to read on a laptop).
+
+## Older card databases keep opening, and small updates renew them
+
+**Decision:** An older database is checked by its digest, its root and the evidence of its cards. What its
+manifest derives from the definitions is computed anew instead of compared.
+**Decision:** A card that the engine can't use is set aside alone, by name and without abilities, as
+`UNSUPPORTED`. Saved decks still find it, tournament rules refuse it and casual play warns.
+**Decision:** A card update names the definition hashes that it replaces. Everything else stays, so the order
+of updates doesn't matter and one file serves several older databases.
+**Decision:** Updates aren't compressed. The engine would need a decoder in its core for untrusted input,
+and a version byte leaves room for it. All of the last round's fixes are half a megabyte as they are.
+**Decision:** The engine doesn't read the printed text of old cards again by itself. That takes minutes for a
+whole database, and written definitions wouldn't come along. An update file has both.
+**Decision:** Both clients drop stored cards only when the bytes are damaged. Updated cards keep the saved
+decks of the database that they came from, which the client remembers as their home.
+**Rationale:** The vocabulary grows in almost every round, so each new engine refused every older file,
+and the clients then deleted their copy. On real databases from four earlier rounds, every definition was
+still readable.
+**Alternatives:** Versioned migrations of old definitions (nothing to migrate so far; the definition
+language has only grown). A difference of bytes between two files (fits one old file only).

@@ -32,6 +32,10 @@ A large database can be imported in parts, so that a page stays responsive and s
 `beginCardDatabase(bytes, { receipt })`, then `continueCardDatabase(budget)` until the step is
 `DONE`. Keep the bytes and the returned receipt in the browser's own storage: with both, the next
 import of the same file is much shorter. Never use a receipt that came with a file.
+To bring a kept database up to date, call `updateCardDatabase(update)` right after
+`beginCardDatabase` and store what `pendingCardDatabase()` returns in place of the old bytes. Its
+result counts the changed cards in `update`. The `DONE` step lists in `setAside` the cards that
+this engine can't use as they are in the file.
 Use `bigint` for seeds and ids outside JavaScript's safe integer range. The library refuses
 unsafe numeric inputs. Binary files use `Uint8Array`.
 

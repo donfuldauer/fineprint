@@ -88,6 +88,7 @@ registry. docs/DECISIONS.md "#450" has the reasons.
 | API namespace | `FinePrint` (for example `FinePrint.IRulesEngine`) |
 | Offline card toolchain | `fineprint-ingest` |
 | Card database artifact | `*.fpdb` (`CardDatabaseArtifact`) |
+| Card update | `*.fpup` (`CardUpdate`) |
 | Scenario / test files | `*.pzl` |
 | Replay logs | `*.fpreplay` |
 
@@ -1067,6 +1068,21 @@ unsigned database. The optional local report includes source dates and checksums
 generated smoke results, rulings triage, per-definition issues, format and set breakdowns, ranked parser residue and partial
 card gaps. It contains client data and must not be published as aggregate CI output.
 
+### Card updates
+
+Players with an older database don't need the whole new one. An update file (REQ-ING-017) holds only the
+definitions that changed. Name every older database that players may still have:
+
+```sh
+cargo run --release -p fineprint-ingest -- update --new <new.fpdb> --old <old.fpdb> --old <older.fpdb> --out <cards.fpup>
+```
+
+Both Lumen clients take the file under *Settings > Collection > Card update*. An update is card data like
+the database itself, so it never goes into this repository.
+
+After a change to the definition language, a card whose definition the engine no longer reads is set aside
+alone, and the rest of an older database keeps working (REQ-ING-014). Make an update for those cards.
+
 For signatures use `fineprint_ingest::artifact::encode_signed` with a client signing
 callback over the SHA-256 payload digest. A consuming host must use the signed
 decoder with its trusted verification key when signatures are required. No private
@@ -1366,7 +1382,7 @@ Use the hosted table for phase comparisons.
   check. Skipped: paths under `target/`, `node_modules/`, `dist/`. Generated files need the
   header too.
 - `card-data`: file-name checks apply everywhere, including `docs/` and `.github/ISSUE_TEMPLATE`;
-  content checks are skipped under those two. Rejected: `*.fpdb`,
+  content checks are skipped under those two. Rejected: `*.fpdb`, `*.fpup`,
   `*.cr.txt`; file names `scryfall-*.json`, `oracle-cards-*.json`, `default-cards-*.json`,
   `all-cards-*.json`, `unique-artwork-*.json`, `rulings-*.json`, `AtomicCards*.json`,
   `AllPrintings*.json`, `AllIdentifiers*.json` (case-insensitive); `.json` files with a
