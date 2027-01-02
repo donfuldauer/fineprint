@@ -76,7 +76,7 @@ const HEADER_SKIP_DIRS: [&str; 3] = ["target", "node_modules", "dist"];
 const CARD_DATA_EXEMPT: [&str; 2] = ["docs/", ".github/ISSUE_TEMPLATE"];
 
 /// Bulk-data file-name shapes (lower-case prefix, lower-case suffix).
-const BULK_NAMES: [(&str, &str); 10] = [
+const BULK_NAMES: [(&str, &str); 11] = [
     ("scryfall-", ".json"),
     ("oracle-cards-", ".json"),
     ("default-cards-", ".json"),

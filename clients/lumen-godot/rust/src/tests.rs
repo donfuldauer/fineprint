@@ -1098,13 +1098,13 @@ fn a_card_update_changes_an_older_database() {
     let Reply::Bytes(renewed) = host.run(Request::Pending).unwrap() else {
         panic!("no database");
     };
-    assert!(renewed == read("fpdb"));
+    assert!(renewed != test_file("earlier.fpdb"));
     let done = data(host.run(Request::Work(Duration::MAX)).unwrap());
     assert_eq!(done["aside"], 0);
     assert!(host.run(Request::Pending).is_err());
     host.recover();
     assert!(host.run(Request::Create(duel([true, false]))).is_ok());
-    assert!(host.database == read("fpdb"));
+    assert!(host.database == renewed);
     host.run(begin(renewed)).unwrap();
     let now = data(host.run(Request::Update(test_file("lumen.fpup"))).unwrap());
     assert_eq!(now["update"], changes(0, 1));

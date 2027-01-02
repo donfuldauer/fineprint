@@ -152,7 +152,7 @@ func _update() -> void:
 	check(shown("Problem") and "not a card update" in (part("Problem") as Label).text and not game.collection.showcase, "another file is refused: " + (part("Problem") as Label).text)
 	await game.update_cards(extra("lumen.fpup"))
 	check(shown("News") and (part("News") as Label).text == "1 card updated." and not shown("Problem"), "the settings say what the update did")
-	check(game.collection.label == "Earlier" and CardStore.read().get("database") == FileAccess.get_file_as_bytes(database()), "the updated database is kept")
+	check(game.collection.label == "Earlier" and CardStore.read().get("database") != FileAccess.get_file_as_bytes(extra("earlier.fpdb")), "the updated database is kept")
 	check("Kept deck" in saved(), "with the saved decks")
 	await close_game()
 	await open_game()

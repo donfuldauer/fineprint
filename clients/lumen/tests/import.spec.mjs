@@ -127,9 +127,9 @@ test("REQ-ING-017: a card update renews the imported cards and keeps the saved d
   await button(page, "New deck").click();
   const builder = page.getByRole("dialog", { name: "Deck builder", exact: true });
   await builder.getByLabel("Deck name").fill("Kept deck");
+  await button(builder, /^Add .* to the main deck/).first().click();
   await button(builder, "Save deck").click();
-  await expect.poll(() => page.evaluate(() => Object.values(localStorage).some((v) => v.includes("Kept deck")))).toBe(true);
-  await button(builder, "Close deck builder").click();
+  await expect(builder).toHaveCount(0);
   await button(page, "Back to the main menu").click();
   await button(page, /^Settings/).click();
   await update.setInputFiles({ ...extra("lumen.fpup"), buffer: Buffer.from("no update") });

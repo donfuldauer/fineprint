@@ -404,12 +404,11 @@ fn formats(all: &Collection, decks: &[Deck], demo: &Value) -> Result<Value, Stri
     Ok(out)
 }
 
-fn earlier(build: &Build, db: &[u8]) -> Result<(Vec<u8>, Vec<u8>), String> {
-    let mut old = build.clone();
-    let card = old.definitions.values_mut().next().ok_or("no cards")?;
+fn earlier(mut build: Build, db: &[u8]) -> Result<(Vec<u8>, Vec<u8>), String> {
+    let card = build.definitions.values_mut().next().ok_or("no cards")?;
     card.faces[0].name.push_str(" of Old");
     *card = card.clone().seal().map_err(text)?;
-    let old = artifact::encode(&old, &BTreeMap::new())?;
+    let old = artifact::encode(&build, &BTreeMap::new())?;
     let update = CardUpdate::between(db, &[&old])?.ok_or("nothing to update")?;
     Ok((old, update))
 }
@@ -432,7 +431,7 @@ fn build(dir: &Path) -> Result<Pack, String> {
         &json!({"formatId":"core-duel","decks":decks,"byFormat":by_format,"cards":all.cards}),
     )
     .map_err(text)?;
-    let (earlier, update) = earlier(&all.build, &db)?;
+    let (earlier, update) = earlier(all.build, &db)?;
     let pack = Pack {
         db,
         json,

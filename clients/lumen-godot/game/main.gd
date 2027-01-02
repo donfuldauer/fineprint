@@ -243,7 +243,7 @@ func _reopen() -> String:
 	loading.end_progress()
 	if kept.cancelled: return ""
 	if kept.problem:
-		push_warning(kept.problem)
+		print("The imported cards did not open: ", kept.problem)
 		# Cards that aren't damaged may open with another version.
 		if CardStore.intact(): return STILL_KEPT
 		CardStore.forget()

@@ -897,7 +897,8 @@ fn req_ing_014_database_import_in_steps() {
         step["update"],
         json!({"replaced": 1, "added": 0, "current": 0, "kept": 0})
     );
-    assert_eq!(e.export("cardDatabase", 0).unwrap(), newer);
+    let renewed = e.export("cardDatabase", 0).unwrap();
+    assert_ne!(renewed, bytes);
     let done = loop {
         let step = e.call("continueCardDatabase", json!([1000])).unwrap();
         if step["step"] == "DONE" {
@@ -909,4 +910,11 @@ fn req_ing_014_database_import_in_steps() {
     assert_eq!(done["update"], step["update"]);
     let card = e.call("getCardDefinition", json!([id])).unwrap();
     assert_eq!(card["faces"][0]["name"], name);
+    e.bytes("beginCardDatabase", &renewed).unwrap();
+    let again = e.bytes("updateCardDatabase", &update).unwrap();
+    assert_eq!(
+        again["update"],
+        json!({"replaced": 0, "added": 0, "current": 1, "kept": 0})
+    );
+    assert_eq!(e.export("cardDatabase", 0).unwrap(), renewed);
 }

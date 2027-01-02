@@ -658,8 +658,11 @@ test("REQ-ING-017: a card update changes an older database once, and its receipt
   const { receipt } = slices(host, host.begin(old, null)).at(-1);
   const first = host.begin(old, receipt, update);
   expect(first.update).toEqual({ replaced: 1, added: 0, current: 0, kept: 0 });
-  expect(Buffer.from(first.database).equals(Buffer.from(database))).toBe(true);
   const done = slices(host, first).at(-1);
+  const cards = (h) => JSON.stringify(h.engine.getCardSupportReport().concat(Object.keys(pack.cards).map((id) => h.engine.getCardDefinition(id))));
+  const newest = new MatchHost();
+  newest.load(database);
+  expect(cards(host)).toBe(cards(newest));
   expect(done.aside).toBe(0);
   expect(slices(host, host.begin(first.database, done.receipt)).some((s) => s.step === "CHECK")).toBe(false);
   const again = host.begin(first.database, done.receipt, update);
