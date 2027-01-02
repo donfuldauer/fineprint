@@ -211,6 +211,18 @@ pub trait PayState: crate::txn::Transactional {
         1
     }
 
+    /// What each selectable output makes, in the order of the indices (`W`, `WU`). With a label
+    /// for every output the payment asks CHOOSE_MODES with them, otherwise for the index as a
+    /// number.
+    fn mana_output_labels(
+        &self,
+        _player: PlayerId,
+        _source: ObjectId,
+        _ability_id: &str,
+    ) -> Vec<String> {
+        Vec::new()
+    }
+
     /// Activates the selected alternative (CR-026) under the same activation and removal
     /// contracts as [`PayState::activate_mana_ability`]. Hosts with selectable alternatives
     /// override this and [`PayState::mana_output_count`].
@@ -1043,11 +1055,12 @@ fn select_output(
     player: PlayerId,
     source: ObjectId,
     max: u64,
+    labels: Vec<String>,
 ) -> Result<usize, Interrupt> {
     if max == 0 {
         return Ok(0);
     }
-    let request = PendingChoiceRequest {
+    let mut request = PendingChoiceRequest {
         request_id: ctx.next_request_id(),
         chooser: player,
         choice_type: ChoiceType::ChooseOptionOrValue,
@@ -1072,7 +1085,24 @@ fn select_output(
             allowed: AllowedValues::Range,
         },
     };
+    if u64::try_from(labels.len()).ok() == max.checked_add(1) {
+        // As the same ability asks outside a payment.
+        request.choice_type = ChoiceType::ChooseModes;
+        (request.min, request.max) = (1, 1);
+        request.default_on_timeout = ChoiceResponse::SelectModes { modes: vec![0] };
+        request.options = ChoiceOptions::Validator(ValidatorContract {
+            min: 1,
+            max: 1,
+            rule: ValidatorRule::Payload,
+        });
+        request.payload = ChoicePayload::ChooseModes {
+            labels,
+            repeats_allowed: false,
+            mode_costs: Vec::new(),
+        };
+    }
     match ask_checked(ctx, request)? {
+        ChoiceResponse::SelectModes { modes } if modes.len() == 1 => Ok(modes[0] as usize),
         ChoiceResponse::SubmitChoiceValue {
             value: ChoiceValue::Number(n),
         } => usize::try_from(n).map_err(|_| procedure_error("invalid output index".to_owned())),
@@ -1101,7 +1131,8 @@ fn simulate_round<S: PayState>(
         if guard.begin(source, &ability).is_err() {
             continue;
         }
-        let output = select_output(ctx, player, source, max)?;
+        let labels = scratch.mana_output_labels(player, source, &ability);
+        let output = select_output(ctx, player, source, max, labels)?;
         let before = scratch.clone();
         let (result, trace) = ctx.capture(|ctx| {
             scratch.activate_mana_with_choices(ctx, player, source, &ability, output)
@@ -1306,7 +1337,13 @@ fn locked_total(locked: &LockedCost) -> String {
     if locked.life_payment() > 0 {
         parts.push(format!("{} life", locked.life_payment()));
     }
-    parts.extend(locked.other().iter().map(|c| c.name().to_owned()));
+    // CR 701.68a. BLIGHT says nothing without its number.
+    parts.extend(locked.other().iter().map(|c| match c {
+        CostAST::Blight {
+            amount: fineprint_dsl::expr::ValueExpressionAST::Literal(n),
+        } => format!("{} {n}", c.name()),
+        _ => c.name().to_owned(),
+    }));
     parts.join(", ")
 }
 

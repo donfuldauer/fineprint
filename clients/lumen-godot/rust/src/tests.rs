@@ -16,7 +16,7 @@ use crate::{
 use fineprint_dsl::card::CardDefinitionDSL;
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     sync::{
         Arc, Mutex,
@@ -765,6 +765,105 @@ fn cards_for_a_graveyard_are_ordered_by_themselves_unless_asked_for() {
     prefs.order_graveyard = true;
     host.run(Request::Preferences(prefs)).unwrap();
     assert_eq!(host.obvious(&yard).unwrap(), None);
+}
+
+#[test]
+fn questions_with_a_single_answer_answer_themselves() {
+    let mut host = host();
+    let ask = |kind: &str, max: u64, payload: Value, own: Value| json!({ "choiceType": kind, "chooser": 1, "min": 1, "max": max, "payload": payload, "defaultOnTimeout": own });
+    let modes = |labels: &[&str], costs: &[&str]| {
+        let payload = json!({ "labels": labels, "modeCosts": costs, "repeatsAllowed": false });
+        ask("CHOOSE_MODES", 1, payload, Value::Null)
+    };
+    let enters = |effects: &[&str], event: &str| {
+        let payload = json!({ "event": event, "effects": effects });
+        ask("CHOOSE_REPLACEMENT_EFFECT", 1, payload, Value::Null)
+    };
+    let cost = |alternatives: &[&str], x: Value, chosen: Value| {
+        let payload = json!({ "alternativeCosts": alternatives, "additionalCosts": [], "xRange": x, "symbolSlots": [], "harmonizeCandidates": [] });
+        let own = json!({ "configureCosts": { "alternative": chosen, "additional": [], "x": null, "symbol_options": [], "harmonize": null } });
+        ask("CHOOSE_COSTS_AND_X", 1, payload, own)
+    };
+    let may = |max| {
+        let payload = json!({ "description": "Swap it" });
+        ask("CHOOSE_OPTIONAL_TRIGGER", max, payload, Value::Null)
+    };
+    let targets = |ids: &[u64], count: u64| {
+        let legal: Vec<Value> = ids.iter().map(|id| json!({ "player": id })).collect();
+        let slot = json!({ "min": count, "max": count, "legal": legal, "current": [] });
+        let payload = json!({ "slots": [slot], "mayKeepIllegal": false });
+        ask("CHOOSE_TARGETS", 1, payload, Value::Null)
+    };
+    let players = |ids: &[u64]| ask("CHOOSE_PLAYER", 1, json!({ "players": ids }), Value::Null);
+    let first = json!({ "selectReplacement": { "index": 0 } });
+    let only = cost(&["Free"], Value::Null, json!(0));
+    for (question, answer) in [
+        (
+            targets(&[2], 1),
+            json!({ "selectTargets": { "targets": [[{ "player": 2 }]] } }),
+        ),
+        (may(0), json!("no")),
+        (
+            modes(&["One"], &[""]),
+            json!({ "selectModes": { "modes": [0] } }),
+        ),
+        (players(&[2]), json!({ "submitPlayer": { "player": 2 } })),
+        (
+            enters(&["7:f0a0.entry.0", "7:f0a0.entry.1"], "ZONE_CHANGE"),
+            first.clone(),
+        ),
+        (enters(&["7:f0a0", "7:f0a0.t"], "ZONE_CHANGE"), first),
+        (only.clone(), only["defaultOnTimeout"].clone()),
+    ] {
+        assert_eq!(host.obvious(&question).unwrap(), Some(answer), "{question}");
+    }
+    for question in [
+        may(1),
+        modes(&["One", "Two"], &["", ""]),
+        modes(&["One"], &["{2}"]),
+        players(&[1, 2]),
+        targets(&[1, 2], 1),
+        enters(&["7:f0a0", "7:f0a1"], "ZONE_CHANGE"),
+        enters(&["7:f0a0", "8:f0a0"], "ZONE_CHANGE"),
+        enters(&["7:f0a0.entry.0", "7:f0a0.entry.1"], "DAMAGE"),
+        cost(&["Free", "Trade"], Value::Null, json!(0)),
+        cost(&["Free"], json!([0, 4]), json!(0)),
+        cost(&["Free"], Value::Null, Value::Null),
+    ] {
+        assert_eq!(host.obvious(&question).unwrap(), None, "{question}");
+    }
+}
+
+#[test]
+fn printed_kinds_are_learned_from_the_cards() {
+    let mut host = host();
+    let mut card = host
+        .call("getCardDefinition", json!([host_card()]))
+        .unwrap();
+    let mut add = |id: &str, kinds: &[&str]| {
+        card["cardDefId"] = json!(id);
+        card["faces"][0]["cardTypes"] = json!(["Creature"]);
+        card["faces"][0]["subtypes"] = json!(kinds);
+        let own: CardDefinitionDSL = serde_json::from_value(card.clone()).unwrap();
+        let own = own.seal().unwrap();
+        let report = host
+            .call("registerCardDefinitions", json!([[own]]))
+            .unwrap();
+        assert_eq!(report["accepted"], json!([id]), "{report}");
+    };
+    add("test.one", &["Kin001", "Scout"]);
+    add("test.two", &["Kin002", "Kin003"]);
+    let words = |words: &[&str]| words.iter().map(ToString::to_string).collect::<Vec<_>>();
+    let printed = BTreeMap::from([
+        ("test.one".to_owned(), words(&["Glimmerling", "Scout"])),
+        ("test.two".to_owned(), words(&["Duskling", "Dawnling"])),
+        ("test.nobody".to_owned(), words(&["Ghostling"])),
+    ]);
+    let Reply::Data(kinds) = host.run(Request::Kinds(printed)).unwrap() else {
+        panic!("no answer");
+    };
+    // Two unknown words could be meant either way.
+    assert_eq!(kinds, json!({ "Kin001": "Glimmerling" }));
 }
 
 /// Passing with mana in the pool would lose it.

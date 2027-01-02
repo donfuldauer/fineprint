@@ -122,6 +122,12 @@ pub trait CopyState: Transactional {
     /// NOT cast or activated: it must not record spell history or queue cast/activate triggers.
     /// Returns the copy's id. Reversible by rolling back the checkpoint.
     ///
+    /// The target slots of a new copy of `original` (CR 707.10c). The copy is another object, so
+    /// `original` itself can be one of its targets (CR 115.5).
+    fn copy_target_slots(&self, original: ObjectId, copier: PlayerId) -> Vec<TargetSlotSpec> {
+        self.target_slots(original, copier)
+    }
+
     /// CR 707.10b: a copy of an ability has the same source as the original ability; linking
     /// that source is the host's job.
     fn put_copy_on_stack(
@@ -321,7 +327,7 @@ pub fn copy_for_each<S: CopyState>(
         return Ok(CopyForEachOutcome::default());
     }
     // CR 707.10d: only the players and objects it could target, each once, ascending (R3).
-    let specs = state.target_slots(req.original, req.copier);
+    let specs = state.copy_target_slots(req.original, req.copier);
     let mut remaining: Vec<ChoiceTarget> = req
         .candidates
         .iter()
@@ -588,7 +594,7 @@ fn choose_new_targets<S: CopyState>(
     copier: PlayerId,
 ) -> Result<Proposal, Interrupt> {
     let current = &original.proposal.targets;
-    let specs = state.target_slots(original.id, copier);
+    let specs = state.copy_target_slots(original.id, copier);
     check_slot_count(&specs, current)?;
     if specs.is_empty() {
         return Ok(original.proposal.clone());

@@ -117,6 +117,11 @@ export interface HostApi {
   load(database: Uint8Array): { formats: HostFormat[] };
   /** What the engine cannot do yet for these cards. Cards that it can play in full are left out. */
   gaps(ids: string[]): Record<string, CardGaps>;
+  /**
+   * The words that the cards print for subtypes the engine knows by other names, by the engine's
+   * name. Takes the printed subtypes of some cards by card id.
+   */
+  kinds(printed: Record<string, string[]>): Record<string, string>;
   /** Legality and status of every card of the database. */
   catalog(): CardCatalog;
   /** Would the engine accept these decks, one per seat? */

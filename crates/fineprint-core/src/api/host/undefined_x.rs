@@ -274,7 +274,14 @@ impl World {
             }
             _ => false,
         };
+        // CR 702.37f. The X chosen to turn this permanent face up (CR 107.3d).
+        let turned = matches!(&a.trigger, Trigger::Event(e) if e.kind == EventKind::TurnedFaceUp);
+        let face_up_x = || match self.memories.get(source)?.choice("X") {
+            Some(crate::memory::ChoiceValue::Number(x)) => Some(*x),
+            _ => None,
+        };
         self.monstrous_x(source)
+            .or_else(|| turned.then(face_up_x).flatten())
             .or_else(|| self.play.entry_x.get(&source).copied().filter(|_| entering))
             .or_else(|| self.spell_x(source, &a.effect))
     }

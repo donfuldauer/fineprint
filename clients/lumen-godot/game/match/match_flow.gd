@@ -244,6 +244,7 @@ func _context(q: Dictionary) -> UiTypes.DecisionContext:
 	if state.frame.canCancel: context.cancel = take_back
 	if state.frame.get("canPassTurn") == true: context.pass_turn = pass_turn
 	context.card = func(id: String) -> CardFace: return state.pack.printed(id) if id in state.pack.cards else null
+	context.kinds = state.pack.kinds
 	context.stack = state.view.stack.size()
 	context.step = HudWriter.step_of(state.view)
 	context.mine = state.is_mine(TableView.text(state.view.turn, "activePlayerId"))

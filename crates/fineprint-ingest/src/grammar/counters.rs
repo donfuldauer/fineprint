@@ -75,7 +75,8 @@ impl Targets {
         };
         let (min, max) = match limit.as_str() {
             "x" | "up to x" => (0, u32::MAX),
-            "any number of" => (u32::from(division.is_some()), u32::MAX),
+            // CR 107.1c. Any number includes none, also of a divided amount.
+            "any number of" => (0, u32::MAX),
             t if t.starts_with("up to ") => (0, quantity(t.strip_prefix("up to ")?)?),
             _ => super::selection::consecutive(limit.into_inner().map(|p| quantity(p.as_str())))?,
         };

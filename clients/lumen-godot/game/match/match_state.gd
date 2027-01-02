@@ -231,10 +231,16 @@ func notes(id: String) -> PackedStringArray:
 	if c.get("designations") is Dictionary: out.append_array(designations(c.designations))
 	if c.get("markedDamage"): out.append("%d damage marked" % c.markedDamage)
 	for k: String in c.get("counters", {}): if c.counters[k]: out.append("%d × %s counter" % [c.counters[k], CardPack.words(k)])
+	for m: Variant in (c.memory as Dictionary).values() if c.get("memory") is Dictionary else []:
+		if m is Dictionary and m.get("kind") is String and m.get("value") is String: out.append("Chosen %s: %s" % [UiKit.words(m.kind).to_lower(), _chosen(m.value)])
 	if TableView.is_tapped(c): out.append("Tapped")
 	if c.get("summoningSick") and TableView.is_type(c, "CREATURE") and view.on_table(id): out.append("Just arrived: cannot attack or tap yet")
 	if c.get("controllerId") != c.get("ownerId"): out.append("Owned by " + label(c.ownerId))
 	return out
+
+func _chosen(value: String) -> String:
+	if value.begins_with("PLAYER_"): return label(value)
+	return UiKit.words(value) if value == value.to_upper() and not value.contains(" ") else pack.kind(value)
 
 ## What the engine did not read of a card, for the enlarged card. Nothing for a hidden or face-down
 ## one, even to those who may look at it (REQ-CORE-004).

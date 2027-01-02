@@ -61,6 +61,7 @@
 mod continuous;
 mod counters;
 mod damage;
+mod describe;
 mod flow;
 mod state;
 mod tokens;
@@ -93,7 +94,7 @@ pub(crate) use damage::subject_parts;
 pub use damage::{REGENERATION_SHIELD, execute_damage_instruction};
 pub(crate) use flow::MAX_REPEAT;
 pub use flow::{FlowHost, Remembered, VoteChoice, execute_flow_instruction};
-pub(crate) use flow::{ask_yes_no, choose_word, coin_side, roll_one};
+pub(crate) use flow::{ask_yes_no, choose_word, coin_side, roll_one, shuffled_next};
 pub use state::{DoubleFaced, KeywordAction, StateHost, execute_state_instruction};
 #[cfg(test)]
 pub(crate) use tokens::inline_spec;

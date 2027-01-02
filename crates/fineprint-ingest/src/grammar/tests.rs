@@ -688,6 +688,15 @@ fn tap_for_a_choice_of_mana() {
             }
         }
     }
+    // A condition is not a limit that the outputs would share: one ability for each.
+    let gated = parse("{T}: Add {W} or {U}. Activate only if you control a basic land.");
+    assert!(gated.fully_parsed());
+    let nodes = json!(gated.abilities[0][0].ast);
+    assert_eq!(nodes.as_array().unwrap().len(), 2);
+    for node in nodes.as_array().unwrap() {
+        assert!(node["activateOnlyIf"].is_object(), "{node}");
+        assert_eq!(node["effect"][0]["op"], "NATIVE_EFFECT");
+    }
     let limited = parse("{T}: Add {U} or {G}. Activate only once each turn.");
     assert!(limited.fully_parsed());
     let nodes = json!(limited.abilities[0][0].ast);
@@ -2656,7 +2665,7 @@ fn req_ing_009_announced_distributions_use_one_group() {
         (
             "When this creature enters, distribute two +1/+1 counters among any number of target creatures you control.",
             "PUT_COUNTERS",
-            1,
+            0,
             2,
         ),
         (
@@ -2668,7 +2677,7 @@ fn req_ing_009_announced_distributions_use_one_group() {
         (
             "This spell deals 4 damage divided as you choose among any number of targets.",
             "DEAL_DAMAGE",
-            1,
+            0,
             4,
         ),
         (
@@ -5810,4 +5819,59 @@ fn req_ing_010_a_written_visit_has_the_lights_of_its_card() {
     assert!(by(None).is_none());
     assert!(by(Some(&[])).is_none());
     assert!(by(Some(&[7])).is_none());
+}
+
+/// REQ-ING-006. CR 115.7d, 608.2c, 608.2d: a later part of a sentence keeps its effect.
+#[test]
+fn req_ing_006_trailing_parts_of_a_sentence_are_kept() {
+    let taken =
+        snapshot("Gain control of target noncreature spell. You may choose new targets for it.");
+    assert_eq!(taken["effect"][0]["id"], "native.spell.gain_control");
+    assert_eq!(taken["effect"][0]["params"]["newTargets"], true);
+    assert_eq!(taken["targets"][0]["selector"]["zones"], json!(["STACK"]));
+    reject(&[
+        "Gain control of target spell until end of turn.",
+        "Gain control of target creature. You may choose new targets for it.",
+    ]);
+
+    let connive = snapshot(
+        "{T}: Target creature you control connives X, where X is the number of artifacts you control.",
+    );
+    assert_eq!(connive["effect"][0]["op"], "CONNIVE");
+    assert!(
+        connive["effect"][0]["n"].get("LITERAL").is_none(),
+        "{connive}"
+    );
+    assert_eq!(
+        snapshot("Target creature connives 2.")["effect"][0]["n"],
+        json!({"LITERAL":2})
+    );
+
+    let both = snapshot(
+        "Exile all creature cards from all graveyards. For each card exiled this way, each opponent loses 1 life and you gain 1 life.",
+    );
+    let repeat = both["effect"].as_array().unwrap().last().unwrap();
+    assert_eq!(repeat["op"], "REPEAT", "{both}");
+    assert_eq!(repeat["body"].as_array().unwrap().len(), 3);
+    for (step, op) in [(1, "LOSE_LIFE"), (2, "GAIN_LIFE")] {
+        assert_eq!(repeat["body"][step]["op"], op);
+        assert!(
+            repeat["body"][step]["amount"].get("LITERAL").is_none(),
+            "{both}"
+        );
+    }
+
+    // CR 608.2d. One choice as the ability resolves; nothing is chosen on activation.
+    let guard = snapshot(
+        "{T}: Another target creature you control gains protection from colorless or from the color of your choice until end of turn.",
+    );
+    assert!(guard.get("modes").is_none());
+    let modes = &guard["effect"][0]["body"][0]["modes"];
+    let ids: Vec<_> = modes
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|mode| mode["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["colorless", "white", "blue", "black", "red", "green"]);
 }

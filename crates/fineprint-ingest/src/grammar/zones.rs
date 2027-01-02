@@ -1529,7 +1529,30 @@ impl Targets {
                 json!({"op":"EXCHANGE_CONTROL","first":objects,"second":second})
             }
             Rule::control_change => {
-                let duration = if let Some(d) = parts.next() {
+                let term = parts.next_if(|p| p.as_rule() != Rule::spell_retarget);
+                let retarget = parts.next().is_some();
+                // CR 110.2, 112.2. A spell isn't a permanent: its controller changes
+                // while it is on the stack, for as long as it is there.
+                let zones = (objects["slot"].as_u64())
+                    .and_then(|n| self.slots.get(usize::try_from(n).ok()?))
+                    .and_then(|slot| slot["selector"]["zones"].as_array());
+                if object == "that spell" || zones.is_some_and(|z| z.contains(&json!("STACK"))) {
+                    if term.is_some() || player.is_some() || zones.is_some_and(|z| z.len() != 1) {
+                        return None;
+                    }
+                    let mut params = json!({"objects":objects});
+                    if retarget {
+                        params["newTargets"] = json!(true);
+                    }
+                    return Some(
+                        json!({"op":"NATIVE_EFFECT","id":"native.spell.gain_control",
+                        "version":1,"params":params}),
+                    );
+                }
+                if retarget {
+                    return None;
+                }
+                let duration = if let Some(d) = term {
                     modal::duration(d)?
                 } else {
                     json!({"kind":"PERMANENT"})

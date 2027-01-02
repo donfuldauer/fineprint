@@ -28,7 +28,9 @@ color_declaration = { "choose a color. " }
 land_setting = { ("becomes " | "become ") ~ ("the basic land type of your choice" | (("a " | "an ")? ~ basic_subtype ~ (" or " ~ ("a " | "an ")? ~ basic_subtype){0,4})) ~ (" in addition to " ~ ("its" | "their") ~ " other " ~ "land "? ~ "types")? }
 type_setting = { ("becomes " | "become ") ~ "the creature type of your choice" ~ (" in addition to " ~ ("its" | "their") ~ " other types")? }
 color_setting = { ("becomes " | "become ") ~ ("the color of your choice" | "the chosen color") }
-color_grant = { ("protection" | "hexproof") ~ " from " ~ (("a " | "the ") ~ "color of your choice" | "the chosen color" | "that color") }
+color_grant = { ("protection" | "hexproof") ~ " from " ~ (color_other ~ " or from " ~ &("a " | "the color of"))? ~ (("a " | "the ") ~ "color of your choice" | "the chosen color" | "that color") }
+// CR 608.2d. One more outcome of the same choice.
+color_other = { "colorless" | "artifacts" }
 temp_granted = _{ color_grant | parameter_grant | static_keyword | quoted_grant }
 form_appearance = { ("is " | "are ") ~ temp_colors ~ (" in addition to " ~ ("its" | "their") ~ " other colors")? }
 temp_colors = { color ~ ((", and " | " and " | ", ") ~ color)* }

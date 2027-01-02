@@ -25,7 +25,7 @@ import { deckLibrary } from "./deckLibrary";
 import { decksFor, describe, seatDecks } from "./formats";
 import { identify, narrate, SILENT, Sources } from "./narrate";
 import { forget, recall, remember, type Kept } from "./kept";
-import { faceOf, homeOf, printed, readPack, unreadOf, words, type Collection } from "./pack";
+import { faceOf, homeOf, kindSamples, printed, readPack, unreadOf, words, type Collection } from "./pack";
 import {
   abilityText, brief, chosenModes, costLines, enterLines, madeMana, modeWords, onlyTrigger, parseTrigger, shownSide, UNKNOWN, type Ability,
 } from "./reading";
@@ -498,6 +498,7 @@ export class App {
     const { listings: decksUsed, decks: seated } = series;
     let first: Frame;
     const slow = setTimeout(() => this.menus.busy(true), MOMENT);
+    pack.kinds ??= await host.kinds(kindSamples(pack)).catch(() => undefined);
     try {
       if (!decks.length) throw new Error("Build a deck for this format first.");
       first = await host.create({
@@ -723,7 +724,7 @@ export class App {
         const c = this.known(id), names = c?.cardDefId ? printed(c.cardDefId, this.collection.pack).name.split(" // ") : [];
         return names.length > 1 && !c?.status?.faceDown ? names[index] ?? null : null;
       },
-      beside: frame.beside,
+      beside: frame.beside, kinds: this.collection.pack.kinds,
       card: (id) => (this.collection.pack.cards?.[id] ? printed(id, this.collection.pack) : null),
       trigger: (label) => this.trigger(label), effect: (label) => this.effect(label), cardNames: () => this.cardNames(), preview: frame.paymentPreview,
       stack: view.zones.stack.length, step: view.turnInfo.step ?? view.turnInfo.phase ?? "",
@@ -1318,7 +1319,7 @@ export class App {
     for (const [k, v] of Object.entries((c.designations ?? {}) as Record<string, unknown>))
       if (v !== false && !SILENT.includes(k)) notes.push(words(k) + (v === true ? "" : ": " + String(v)));
     for (const { kind, value } of Object.values(c.memory ?? {}))
-      notes.push(`Chosen ${words(kind).toLowerCase()}: ${value.startsWith("PLAYER_") ? this.label(value) : /^[A-Z_]+$/.test(value) ? words(value) : value}`);
+      notes.push(`Chosen ${words(kind).toLowerCase()}: ${value.startsWith("PLAYER_") ? this.label(value) : /^[A-Z_]+$/.test(value) ? words(value) : this.collection.pack.kinds?.[value] ?? value}`);
     if (c.summoningSick && c.evaluatedCharacteristics?.cardTypes.includes("CREATURE") && this.match!.frame!.view.zones.battlefield.includes(c))
       notes.push("Just arrived: cannot attack or tap yet");
     if (c.controllerId !== c.ownerId) notes.push(`Owned by ${this.label(c.ownerId)}`);

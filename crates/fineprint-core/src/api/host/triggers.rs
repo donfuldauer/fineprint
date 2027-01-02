@@ -3625,9 +3625,14 @@ impl World {
             }
             let script = Script::new(slots.to_vec(), None, effect.to_vec());
             for (index, total) in script.divisions(self, &ctx) {
-                slots[index].max = slots[index]
-                    .max
-                    .min(u32::try_from(total).unwrap_or(u32::MAX));
+                let total = u32::try_from(total).unwrap_or(u32::MAX);
+                let slot = &mut slots[index];
+                slot.max = slot.max.min(total);
+                // CR 601.2d, 603.3d. With nothing to divide, no target can get its share: a
+                // slot that needs one has no legal choice, so the ability is removed.
+                if total == 0 && slot.min > 0 {
+                    (slot.min, slot.max) = (u32::MAX, u32::MAX);
+                }
             }
         };
         cap(&mut trigger.targets, &ability.effect);
@@ -6332,6 +6337,24 @@ mod registration_tests {
             };
             assert!(w.trigger_condition(&entry));
         }
+    }
+
+    // CR 107.3d, 702.37f.
+    #[test]
+    fn req_event_002_face_up_trigger_has_the_x_paid_to_turn_it() {
+        let (mut w, source) = world(1, 0);
+        let ability = watch(
+            json!({"kind":"TURNED_FACE_UP","subject":{"ref":"SELF"}}),
+            None,
+        );
+        let AbilityAST::Triggered(t) = &ability else {
+            unreachable!()
+        };
+        assert_eq!(w.trigger_x(source, t), None);
+        w.memories
+            .get_mut_or_default(source)
+            .set_choice("X", crate::memory::ChoiceValue::Number(3));
+        assert_eq!(w.trigger_x(source, t), Some(3));
     }
 
     #[test]

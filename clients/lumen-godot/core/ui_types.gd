@@ -284,6 +284,8 @@ class DecisionContext:
 	var pass_turn: Callable
 	## (id: String) -> CardFace or null. Printed face of a loaded card, by its card id.
 	var card: Callable
+	## Printed words of subtypes that the engine knows by other names.
+	var kinds: Dictionary[String, String] = {}
 	var stack := 0
 	var step := ""
 	var mine := false

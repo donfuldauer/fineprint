@@ -53,7 +53,8 @@ export function parseTrigger(label: string): TriggerLabel | null {
 export interface Ability { abilityId?: string; kind?: string; textSpan?: [number, number] | null; keyword?: string | null; grantedBy?: string | null }
 const KIND_LINE: Record<string, RegExp> = {
   ACTIVATED: /^[^."]*:/,
-  TRIGGERED: /^(?:[^.:—]*— ?)?(?:when|whenever|at)\b/i,
+  // "II, III — " starts the chapters of a story, which trigger too.
+  TRIGGERED: /^(?:(?:[^.:—]*— ?)?(?:when|whenever|at)\b|[IVX]+(?:, [IVX]+)* — )/i,
 };
 /**
  * The printed line of an ability, found by its stable id and its place in the text. An ability
@@ -91,16 +92,17 @@ export function abilityText(text: string, abilities: readonly Ability[], id: str
 
 /**
  * The words of the chosen modes of a card. Each is given by its place in its list and the length of
- * the list. The words stand behind bullets. Without exactly one list of that length only the number is certain.
+ * the list. The words stand behind bullets, or behind
+ * a plus and a price. Without exactly one list of that length only the number is certain.
  */
 export function chosenModes(text: string, places: readonly (readonly [number, number])[]): string[] {
   const lists: string[][] = [];
   let open = false;
   for (const line of text.split("\n").map((l) => l.trim())) {
-    const bullet = line.startsWith("•");
+    const bullet = /^(?:•|\+ (?:\{[^{}]+\})+ —)\s*/.exec(line);
     if (bullet && !open) lists.push([]);
-    if (bullet) lists.at(-1)!.push(line.slice(1).trim());
-    open = bullet;
+    if (bullet) lists.at(-1)!.push(line.slice(bullet[0].length));
+    open = !!bullet;
   }
   return places.map(([at, count]) => {
     const fits = lists.filter((l) => l.length === count);
@@ -162,7 +164,8 @@ export function modeWords(text: string, labels: readonly string[], places: reado
       return colors.map((c) => `{${c}}`).join("") + " " + upper([...new Set(colors)].map((c) => COLOR_NAME[c]).join(" and "));
     }
     const id = /^\S*\.m(\d+)$/.exec(label);
-    return id ? lines[i] ?? `Option ${Number(id[1]) + 1}` : label;
+    // "TAP" and "counters" are words of the engine.
+    return id ? lines[i] ?? `Option ${Number(id[1]) + 1}` : upper(/^[A-Z_]+$/.test(label) ? label.toLowerCase().replace(/_/g, " ") : label);
   });
 }
 

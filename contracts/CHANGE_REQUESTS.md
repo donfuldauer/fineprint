@@ -6659,3 +6659,10 @@ Change:
 - **Names, fights and control:** HAS_NAME `names` (1 to 1000, sorted, distinct); event WON_FIGHT; `native.control.play_card`; `native.spell.cast_face_down`. Control of a player can last for the resolution of a spell, with its own encoding tag.
 - **Decks:** `DeckSubmission.leaderColors` and `cardColors` (ZONE_RULE DECK_COLORS) are optional; without them the submission keeps its form.
 - **Reason:** the last card lines that no reader and no written definition could express. Definitions without these shapes keep their form and hash.
+
+## CR-410 — Named mana outputs in a payment (REQ-CAST-001, REQ-API-002)
+Requested by: core (REQ-CAST-001)   Kind: breaking (amends CR-026 for hosts that name outputs)   Status: open
+Change:
+- **PayState:** a provided method `mana_output_labels(player, source, ability_id) -> Vec<String>`, default empty, in the order of the output indices.
+- **Request:** with one label for every output, the payment window asks `CHOOSE_MODES` (one of the labels, such as `W` or `WU`) answered by `SELECT_MODES`; otherwise it asks `CHOOSE_OPTION_OR_VALUE` with a number as before. The engine names its outputs.
+- **Reason:** a bare index does not say which mana it makes, and the same ability asks for its mode by these names outside a payment. A replay that stored the number for such a question is not accepted any more.

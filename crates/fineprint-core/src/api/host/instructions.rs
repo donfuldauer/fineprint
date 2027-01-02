@@ -2546,6 +2546,54 @@ impl World {
 }
 
 impl World {
+    /// Whether only the cards in the hand of `p` decide if `cost` can be paid, such as for
+    /// "discard a land card". An empty hand is public.
+    fn depends_on_hand(&self, p: PlayerId, cost: &crate::casting::LockedCost) -> bool {
+        let picky = |item: &CostAST| {
+            let text = serde_json::to_string(item).unwrap_or_default();
+            text.contains("\"HAND\"")
+                || text.contains("\"BEHOLD\"")
+                || (text.contains("\"DISCARD\"") && text.contains("\"pred\""))
+        };
+        !self.zones.contents(ZoneId::Hand(p)).is_empty() && cost.other().iter().any(picky)
+    }
+
+    /// Whether the life and the non-mana items of `cost` can be paid. The mana isn't looked at: a
+    /// player who is short of it may still make some (CR 118.3).
+    fn can_pay_besides_mana(
+        &self,
+        p: PlayerId,
+        source: ObjectId,
+        cost: &crate::casting::LockedCost,
+    ) -> bool {
+        use crate::casting::{Budget, Mana, ManaPart, Outlook, PayState};
+        let life = cost.life_payment();
+        if life > 0 && self.clone().pay_life(p, life).is_err() {
+            return false;
+        }
+        let items = crate::casting::payment_order(self, p, cost.other());
+        if items.is_empty() {
+            return true;
+        }
+        let making = || match cost.mana() {
+            ManaPart::Payable(mana) if !mana.is_zero() => Mana::Moves,
+            _ => Mana::None,
+        };
+        let from = self.cost_source(source);
+        let mut budget = Budget::answering(true);
+        if crate::casting::outlook(self, p, source, from, &items, making, &mut budget)
+            != Outlook::Hopeless
+        {
+            return true;
+        }
+        // A look at the board can miss what only carrying the items out shows.
+        let mut trial = self.clone();
+        trial.play.paying_on_resolution = true;
+        items
+            .iter()
+            .all(|item| trial.pay_cost_item(p, source, item).is_ok())
+    }
+
     /// CR 118.12a, 608.2d. Which of several costs `payer` tries to pay, if any. A cost that no
     /// mana ability could make payable isn't offered.
     fn choose_payment<'a>(
@@ -3284,7 +3332,14 @@ impl EffectHost for World {
         let paying = self.play.own_symbols.replace(symbols);
         // What a mana ability does for the payment is not the action of a REFLEXIVE_TRIGGER.
         let performed = self.play.hooks.flow.performed.take();
-        let result = optional_payment(self, choices, p, source, &cost);
+        // CR 118.3. Nobody is asked to pay what can't be paid; the result is as if declined. A
+        // missing question must not tell the others what the hand lacks (REQ-CORE-004).
+        let result =
+            if self.depends_on_hand(p, &cost) || self.can_pay_besides_mana(p, source, &cost) {
+                optional_payment(self, choices, p, source, &cost)
+            } else {
+                Ok(false)
+            };
         self.play.hooks.flow.performed = performed;
         self.play.own_symbols = paying;
         self.play.paying_on_resolution = resolving;

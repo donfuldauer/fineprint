@@ -3110,6 +3110,13 @@ fn variant_event(pattern: &str, envelope: &mut Value) -> Option<Value> {
     Some(json!({"mode":"EVENT","event":event}))
 }
 
+fn nontoken(clause: &str) -> bool {
+    matches!(
+        clause,
+        "it's not a token" | "it is not a token" | "it isn't a token" | "it wasn't a token"
+    )
+}
+
 fn cast_origin(origin: &str) -> Option<Value> {
     let key = match origin {
         "a graveyard" => "source.castFromGraveyard",
@@ -3537,7 +3544,7 @@ pub(super) fn apply(pair: Pair<'_, Rule>, envelope: &mut Value) -> Option<()> {
             if matches!(
                 kind,
                 "DIES" | "SACRIFICED" | "LEAVES_BATTLEFIELD" | "DESTROYED"
-            ) && matches!(clause.as_str(), "it's not a token" | "it is not a token")
+            ) && nontoken(clause.as_str())
                 && event["batch"] != "ONE_OR_MORE"
             {
                 if event["subject"]["ref"] != "SELF" {
@@ -3561,7 +3568,9 @@ pub(super) fn apply(pair: Pair<'_, Rule>, envelope: &mut Value) -> Option<()> {
                 return None;
             }
             let text = clause.as_str();
-            let predicate = if text.starts_with("it has ") {
+            let predicate = if nontoken(text) {
+                json!({"op":"NOT","condition":{"pred":"IS_TOKEN"}})
+            } else if text.starts_with("it has ") {
                 counter_condition(clause.into_inner().next()?)?
             } else if text.ends_with(" entered this turn") {
                 if text.starts_with("that creature ")
@@ -3590,7 +3599,6 @@ pub(super) fn apply(pair: Pair<'_, Rule>, envelope: &mut Value) -> Option<()> {
                     .strip_prefix("it's ")
                     .or_else(|| text.strip_prefix("it is "))?
                 {
-                    "not a token" => json!({"op":"NOT","condition":{"pred":"IS_TOKEN"}}),
                     "not suspected" => {
                         json!({"op":"NOT","condition":permanent_state("suspected")?})
                     }
@@ -3772,8 +3780,46 @@ pub(super) fn apply(pair: Pair<'_, Rule>, envelope: &mut Value) -> Option<()> {
             return None;
         }
         envelope["interveningIf"] = condition(clause)?;
+        other_than_entrant(envelope);
     }
     Some(())
+}
+
+// CR 603.4. "Whenever a Gate you control enters, if you control at least two other Gates":
+// where the counted kind is the kind that entered, "other" leaves out that object, not the source.
+fn other_than_entrant(envelope: &mut Value) {
+    fn terms<'a>(v: &'a Value, out: &mut Vec<&'a Value>) {
+        match v["conditions"].as_array() {
+            Some(parts) if v["op"] == "AND" => parts.iter().for_each(|p| terms(p, out)),
+            _ => out.push(v),
+        }
+    }
+    fn rebind(v: &mut Value, source: &Value) {
+        if v == source {
+            v["condition"] = json!({"pred":"SAME_AS","ref":"BOUND","var":"$triggerSubject"});
+        } else if let Some(parts) = v.get_mut("conditions").and_then(Value::as_array_mut) {
+            parts.iter_mut().for_each(|p| rebind(p, source));
+        }
+    }
+    let event = &envelope["trigger"]["event"];
+    if event["kind"] != "ENTERS" || !event["batch"].is_null() {
+        return;
+    }
+    let source = json!({"op":"NOT","condition":{"pred":"SAME_AS","ref":"SELF"}});
+    let mut counted = vec![];
+    terms(&envelope["interveningIf"]["lhs"]["COUNT"], &mut counted);
+    let mut entering = vec![];
+    terms(&event["subject"], &mut entering);
+    let before = counted.len();
+    counted.retain(|term| **term != source);
+    if counted.len() == before
+        || counted.len() != entering.len()
+        || !entering.iter().all(|term| counted.contains(term))
+    {
+        return;
+    }
+    rebind(&mut envelope["interveningIf"]["lhs"]["COUNT"], &source);
+    envelope["trigger"]["event"]["bind"]["object"] = json!("$triggerSubject");
 }
 
 // CR 113.7, 603. A granted ability has already passed finish() in
