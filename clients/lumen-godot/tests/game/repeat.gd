@@ -18,6 +18,14 @@ func test() -> void:
 	var before := await count()
 	for i in 12: await one(i % 4)
 	var after := await count()
+	# A pool that grows takes some 5 MB at once, at most twice, and then stays. What piles up does so
+	# in every round.
+	for round in 3:
+		if after[4] <= before[4] + 3e6: break
+		print("       memory %.1f to %.1f MB, 12 more matches" % [before[4] / 1e6, after[4] / 1e6])
+		before[4] = after[4]
+		for i in 12: await one(i % 4)
+		after = await count()
 	print("       nodes %d to %d, objects %d to %d, resources %d to %d, orphans %d to %d, memory %.1f to %.1f MB" % [before[0], after[0], before[1], after[1], before[2], after[2], before[3], after[3], before[4] / 1e6, after[4] / 1e6])
 	check(after[0] <= before[0] + 20, "12 more matches leave no nodes behind")
 	check(after[3] <= before[3], "and none outside the tree")
