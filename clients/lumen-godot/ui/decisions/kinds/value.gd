@@ -22,6 +22,15 @@ func _build() -> void:
 		line.add_theme_constant_override(&"separation", 0)
 		box.add_child(line)
 		box = line
+	# No loaded card has a kind without a word of its own. It stays out of the list.
+	var nameless := RegEx.create_from_string("^[A-Z][a-z]+\\d{3}$")
+	var named := allowed.filter(func(t: String) -> bool: return t in ctx.kinds or nameless.search(t) == null)
+	if named: allowed = named
+	var spoken := func(t: String) -> String: return ctx.kinds.get(t, t)
+	# Words of the cards stand where the alphabet puts them.
+	if allowed.any(func(t: String) -> bool: return t in ctx.kinds):
+		allowed = allowed.duplicate()
+		allowed.sort_custom(func(a: String, b: String) -> bool: return (spoken.call(a) as String).naturalnocasecmp_to(spoken.call(b)) < 0)
 	var nodes: Array[Control] = []
 	var engine_word := RegEx.create_from_string("^[A-Z_]+$")
 	for text: String in allowed:
@@ -34,9 +43,9 @@ func _build() -> void:
 			o.face = shown
 			nodes.append(row(o))
 		elif colors: nodes.append(_swatch(text, run))
-		else: nodes.append(row(option(UiKit.words(text) if engine_word.search(text) else text, run, "", "diamond")))
+		else: nodes.append(row(option(UiKit.words(text) if engine_word.search(text) else spoken.call(text), run, "", "diamond")))
 		box.add_child(nodes[-1])
-	if nodes.size() > 8: search("Search options", "Search %d options" % nodes.size(), nodes, allowed)
+	if nodes.size() > 8: search("Search options", "Search %d options" % nodes.size(), nodes, allowed.map(spoken))
 
 func _numbers() -> void:
 	_number = true

@@ -111,6 +111,8 @@ pub enum Request {
     Work(Duration),
     /// What the engine doesn't know yet about these cards.
     Gaps(Vec<String>),
+    /// What the cards print for subtypes that the engine knows by other names.
+    Kinds(BTreeMap<String, Vec<String>>),
     /// Legality and status of every card.
     Catalog,
     Valid {
@@ -298,6 +300,59 @@ pub(crate) fn same_triggers(labels: &[Value], battlefield: &[Value]) -> bool {
         return false;
     };
     all.all(|other| other.as_ref() == Some(&first))
+}
+
+/// Parts of one sentence about how a card enters. They don't meddle with each other, so their order
+/// decides nothing.
+fn same_entry(event: &Value, labels: &[Value]) -> bool {
+    // "141:f0a0.entry.1" is a part of "141:f0a0".
+    let sentence = |label: &Value| {
+        let whole = label.as_str()?.split('.').next()?.to_owned();
+        let (object, ability) = whole.split_once(':')?;
+        let numbers = ability.strip_prefix('f')?.split_once('a')?;
+        [object, numbers.0, numbers.1]
+            .iter()
+            .all(|n| n.parse::<u64>().is_ok())
+            .then_some(whole)
+    };
+    let mut all = labels.iter().map(sentence);
+    let Some(Some(first)) = all.next() else {
+        return false;
+    };
+    event == "ZONE_CHANGE" && all.all(|other| other.as_ref() == Some(&first))
+}
+
+/// The answer to a question that offers a single one.
+fn single(q: &Value) -> Option<Value> {
+    let payload = &q["payload"];
+    let one = |key: &str| list(&payload[key]).len() == 1 && q["min"] == 1;
+    let none = |key: &str| list(&payload[key]).is_empty();
+    match q["choiceType"].as_str()? {
+        // A card was asked for, and there is none.
+        "CHOOSE_OPTIONAL_TRIGGER" => (q["max"] == 0).then(|| json!("no")),
+        "CHOOSE_MODES" => {
+            let costs = payload["modeCosts"][0].as_str().unwrap_or_default();
+            (one("labels") && q["max"] == 1 && costs.is_empty())
+                .then(|| json!({ "selectModes": { "modes": [0] } }))
+        }
+        "CHOOSE_PLAYER" => {
+            one("players").then(|| json!({ "submitPlayer": { "player": payload["players"][0] } }))
+        }
+        "CHOOSE_REPLACEMENT_EFFECT" => same_entry(&payload["event"], list(&payload["effects"]))
+            .then(|| json!({ "selectReplacement": { "index": 0 } })),
+        // The way to cast the spell was picked with the action, and nothing else is open.
+        "CHOOSE_COSTS_AND_X" => {
+            let own = &q["defaultOnTimeout"];
+            (list(&payload["alternativeCosts"]).len() == 1
+                && none("additionalCosts")
+                && payload["xRange"].is_null()
+                && none("symbolSlots")
+                && none("harmonizeCandidates")
+                && own["configureCosts"]["alternative"].is_u64())
+            .then(|| own.clone())
+        }
+        _ => None,
+    }
 }
 
 /// Only in the person's own turn with an empty stack, so that nobody gives up a turn or an answer
@@ -557,6 +612,7 @@ impl MatchHost {
             Request::Gaps(ids) => self
                 .gaps(ids.iter().map(String::as_str))
                 .map(|gaps| Reply::Data(gaps.into())),
+            Request::Kinds(printed) => Ok(Reply::Data(self.kinds(&printed).into())),
             Request::Catalog => self.call("getCardCatalog", json!([])).map(Reply::Data),
             Request::Valid { format, decks } => self.valid(&format, &decks).map(Reply::Flag),
             Request::InspectDeck { format, deck } => {
@@ -741,6 +797,31 @@ impl MatchHost {
             }
         }
         Ok(out)
+    }
+
+    /// The printed words of subtypes, by the engine's name. Takes the printed subtypes of some cards
+    /// by card id.
+    pub fn kinds(&mut self, printed: &BTreeMap<String, Vec<String>>) -> Map<String, Value> {
+        let mut out = Map::new();
+        for (id, words) in printed {
+            // A card that only the deck file has teaches nothing.
+            let Ok(card) = self.call("getCardDefinition", json!([id])) else {
+                continue;
+            };
+            let known = list(&card["faces"][0]["subtypes"]);
+            let mut ours = known
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|k| !words.iter().any(|w| w == k));
+            let mut theirs = words.iter().filter(|w| !known.iter().any(|k| k == *w));
+            // Two of them could be meant either way.
+            if let (Some(ours), None, Some(theirs), None) =
+                (ours.next(), ours.next(), theirs.next(), theirs.next())
+            {
+                out.entry(ours).or_insert_with(|| json!(theirs));
+            }
+        }
+        out
     }
 
     pub fn create(&mut self, request: MatchRequest) -> Result<Frame, String> {
@@ -959,6 +1040,21 @@ impl MatchHost {
             let order: Vec<usize> = (0..labels.len()).collect();
             return Ok(same_triggers(labels, list(&view["zones"]["battlefield"]))
                 .then(|| json!({ "orderTriggers": { "order": order } })));
+        }
+        // All that there is has to be a target. A spell shows it, since it can still be taken back.
+        if let ("CHOOSE_TARGETS", None, [slot]) = (kind, &self.casting, list(&payload["slots"])) {
+            let count = list(&slot["legal"]).len();
+            if count > 0
+                && payload["mayKeepIllegal"] != true
+                && slot["min"] == count
+                && slot["max"] == count
+            {
+                let targets = json!([slot["legal"]]);
+                return Ok(Some(json!({ "selectTargets": { "targets": targets } })));
+            }
+        }
+        if let Some(only) = single(q) {
+            return Ok(Some(only));
         }
         if kind != "PRIORITY_ACTION" || !self.prefs.auto_pass || payload["canPass"] != true {
             return Ok(None);

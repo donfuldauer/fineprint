@@ -346,6 +346,9 @@ pub(super) enum Announce {
 
 /// CR 608.2b. `slot` as the targets are checked on resolution: without the condition that only
 /// their choice has to meet.
+/// Set while the targets of a new copy are listed: the spell copied is not the copy (CR 707.10c).
+pub(super) const FOR_A_COPY: &str = "$forACopy";
+
 fn checked_slot(slot: &TargetSlotAST) -> std::borrow::Cow<'_, TargetSlotAST> {
     if slot.only_as_chosen.is_none() {
         return std::borrow::Cow::Borrowed(slot);
@@ -1165,7 +1168,7 @@ impl World {
                 .stack
                 .iter()
                 .filter(|entry| {
-                    Some(entry.id) != ctx.source
+                    (Some(entry.id) != ctx.source || ctx.bindings.contains_key(FOR_A_COPY))
                         && self.stack_selector_admits(ctx, entry, f.predicate.as_deref())
                 })
                 .filter(|entry| {
@@ -1204,7 +1207,8 @@ impl World {
                     continue;
                 };
                 // CR 115.5. A spell cannot be its own target.
-                if (o.zone == ZoneId::Stack && ctx.source == Some(id))
+                let itself = ctx.source == Some(id) && !ctx.bindings.contains_key(FOR_A_COPY);
+                if (o.zone == ZoneId::Stack && itself)
                     || matches!(o.zone.kind(), ZoneKind::Library | ZoneKind::Hand)
                     || o.face_down && o.zone == ZoneId::Exile
                 {
@@ -2460,7 +2464,19 @@ impl CastState for World {
         })
     }
     fn x_values(&self, req: &CastRequest) -> Vec<u64> {
-        self.x_law(req).values
+        let values = self.x_law(req).values;
+        if !values.is_empty() {
+            return values;
+        }
+        // A price by mana value with gaps is not a range: its values are listed.
+        let priced = self.priced_x(req, &self.all_modes(req), &self.keyword_cost_spec(req));
+        let priced = priced.unwrap_or_default();
+        match (priced.first(), priced.last()) {
+            (Some(&least), Some(&most)) if most - least >= priced.len() as u64 => {
+                priced.into_iter().collect()
+            }
+            _ => vec![],
+        }
     }
     fn mode_spent(&self, req: &CastRequest, mode: u32) -> bool {
         self.mode_used_up(req, mode)
@@ -3304,7 +3320,11 @@ impl World {
             .map_err(Interrupt::Error);
         }
         let haunts = self.about_to_haunt(e, index);
-        self.instruction(choices, &ctx, &e.instructions[index])?;
+        let shuffled = crate::effects::shuffled_next(self, &ctx, &e.instructions[index..]);
+        let outer = std::mem::replace(&mut choices.shuffled_next, shuffled);
+        let done = self.instruction(choices, &ctx, &e.instructions[index]);
+        choices.shuffled_next = outer;
+        done?;
         if let Some(card) = haunts {
             self.note_haunting(e, &ctx, card);
         }

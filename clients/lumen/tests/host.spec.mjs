@@ -415,6 +415,48 @@ test("REQ-CAST-001: the graveyard order is only asked for on request", () => {
   expect(host.obvious(q)).toBeNull();
 });
 
+test("REQ-API-002: subtypes are told in the words of the cards", async () => {
+  const { host } = seated();
+  const { faceOf, kindSamples } = await server.ssrLoadModule("/src/game/pack.ts");
+  const known = { a: ["Kin001", "Scout"], b: ["Kin002", "Kin003"] };
+  host.engine.getCardDefinition = (id) => {
+    if (!known[id]) throw new Error("unknown card");
+    return { faces: [{ subtypes: known[id] }] };
+  };
+  const cards = {
+    a: { name: "A", typeLine: "Creature — Glimmerling Scout", types: ["CREATURE"] }, b: { name: "B", typeLine: "Creature — Duskling Dawnling" },
+    c: { name: "C", typeLine: "Creature — Scout" }, d: { name: "D", typeLine: "Creature — Scout Glimmerling Ghostling" }, e: { name: "E", typeLine: "Instant" },
+  };
+  const samples = kindSamples({ decks: [], cards });
+  expect(samples).toEqual({ c: ["Scout"], a: ["Glimmerling", "Scout"], b: ["Duskling", "Dawnling"], d: ["Scout", "Glimmerling", "Ghostling"] });
+  // Two unknown words could be meant either way.
+  const kinds = host.kinds(samples);
+  expect(kinds).toEqual({ Kin001: "Glimmerling" });
+  const view = { cardDefId: "a", counters: {}, evaluatedCharacteristics: { name: "A", cardTypes: ["CREATURE"], subtypes: ["Kin001", "Scout"], colors: [], abilities: [], power: 1, toughness: 1 } };
+  expect(faceOf(view, { decks: [], cards, kinds }).typeLine).toBe("Creature — Glimmerling Scout");
+});
+
+test("REQ-API-002: questions with a single answer answer themselves", () => {
+  const { host } = seated({ autoPass: false });
+  const ask = (choiceType, payload, other) => host.obvious({ ...host.pending, choiceType, min: 1n, max: 1n, payload, ...other });
+  const modes = (labels, modeCosts) => ask("CHOOSE_MODES", { labels, modeCosts, repeatsAllowed: false });
+  const enters = (effects, event = "ZONE_CHANGE") => ask("CHOOSE_REPLACEMENT_EFFECT", { event, effects });
+  const own = (alternative) => ({ configureCosts: { alternative, additional: [], x: null, symbol_options: [], harmonize: null } });
+  const cost = (alternativeCosts, xRange, alternative) => ask("CHOOSE_COSTS_AND_X", { alternativeCosts, additionalCosts: [], xRange, symbolSlots: [], harmonizeCandidates: [] }, { defaultOnTimeout: own(alternative) });
+  const targets = (...ids) => ask("CHOOSE_TARGETS", { slots: [{ min: 1n, max: 1n, legal: ids.map((player) => ({ player })), current: [] }], mayKeepIllegal: false });
+  const may = (max) => ask("CHOOSE_OPTIONAL_TRIGGER", { description: "Swap it" }, { max });
+  expect(may(0n)).toBe("no");
+  expect(targets(2n)).toEqual({ selectTargets: { targets: [[{ player: 2n }]] } });
+  expect(modes(["One"], [""])).toEqual({ selectModes: { modes: [0] } });
+  expect(ask("CHOOSE_PLAYER", { players: [2n] })).toEqual({ submitPlayer: { player: 2n } });
+  expect(enters(["7:f0a0.entry.0", "7:f0a0.entry.1"])).toEqual({ selectReplacement: { index: 0 } });
+  expect(enters(["7:f0a0", "7:f0a0.t"])).toEqual({ selectReplacement: { index: 0 } });
+  expect(cost(["Free"], null, 0)).toEqual(own(0));
+  for (const open of [may(1n), targets(1n, 2n), modes(["One", "Two"], ["", ""]), modes(["One"], ["{2}"]), ask("CHOOSE_PLAYER", { players: [1n, 2n] }),
+    enters(["7:f0a0", "7:f0a1"]), enters(["7:f0a0", "8:f0a0"]), enters(["7:f0a0.entry.0", "7:f0a0.entry.1"], "DAMAGE"),
+    cost(["Free", "Trade"], null, 0), cost(["Free"], [0n, 4n], 0), cost(["Free"], null, null)]) expect(open).toBeNull();
+});
+
 test("REQ-API-002: a dry run returns the engine's reasons", async () => {
   const { host } = seated();
   expect(host.legal("passPriority")).toEqual({ legal: true, failures: [], redacted: false, invalidChoice: false });
@@ -559,6 +601,11 @@ test("REQ-API-002: trigger labels are read without showing an id", async () => {
   expect(abilityText(text, abilities, "late")).toBe("Whenever this attacks, gain 1 life.");
   expect(abilityText(text, abilities, "early")).toBe("When this enters, draw a card.");
   expect(abilityText(text, abilities, "absent")).toBe("");
+
+  // The chapters of a story start with their numbers.
+  const story = "(Add a counter after your draw step.)\nI — Draw a card.\nII, III — Gain 1 life.";
+  const chapters = [["c1", [0, 0]], ["c2", [1, 4]], ["c3", [1, 4]]].map(([abilityId, textSpan]) => ({ abilityId, kind: "TRIGGERED", textSpan }));
+  expect(chapters.map((c) => abilityText(story, chapters, c.abilityId))).toEqual(["I — Draw a card.", "II, III — Gain 1 life.", "II, III — Gain 1 life."]);
 });
 
 test("REQ-API-002: chosen modes are told in the words of the card", async () => {
@@ -569,6 +616,8 @@ test("REQ-API-002: chosen modes are told in the words of the card", async () => 
   expect(chosenModes(text, [[0, 2], [1, 2]])).toEqual(["Draw a card.", "Gain 2 life."]);
   expect(chosenModes(text + "\nVigilance\n• One.\n• Two.", [[0, 2]])).toEqual(["Option 1"]);
   expect(chosenModes(text, [[2, 3]])).toEqual(["Option 3"]);
+  // Modes that each have a price of their own.
+  expect(chosenModes("Choose some.\n+ {1} — Draw a card.\n+ {2}{U} — Gain 2 life.", [[0, 2], [1, 2]])).toEqual(["Draw a card.", "Gain 2 life."]);
 
   // Ids are opaque. Two abilities may use the same ones.
   const list = (...ids) => ({ min: 1, max: 1, modes: ids.map((id) => ({ id })) });

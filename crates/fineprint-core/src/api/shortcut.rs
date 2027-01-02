@@ -121,6 +121,20 @@ impl Session {
         // player asked learns neither its id nor, later, which card it is.
         if let Some(id) = request.reason.source.filter(|&id| self.live.in_library(id)) {
             request.reason.source = None;
+            // CR 614.12a. A card that enters from a library asks for a value before anyone can
+            // see it: the question names it if the chooser knows it, and otherwise the spell or
+            // ability that is resolving.
+            if matches!(
+                request.payload,
+                ChoicePayload::ChooseOptionOrValue { .. } | ChoicePayload::ChooseCardName
+            ) {
+                let resolving = self.live.stack_entries().last();
+                request.reason.source = if self.live.identifies(request.chooser, id) {
+                    Some(id)
+                } else {
+                    resolving.map(|entry| entry.source.unwrap_or(entry.id))
+                };
+            }
             if let ChoicePayload::ChooseOptionalTrigger { description } = &mut request.payload
                 && let Some(ability) = description.strip_prefix(&format!("object {} ", id.get()))
             {

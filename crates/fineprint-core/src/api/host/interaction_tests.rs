@@ -3996,6 +3996,12 @@ fn req_cast_001_unless_payment_uses_live_controller_and_private_hand() {
     };
     w.instruction(&mut ChoiceContext::auto_default(), &ctx, &transfer)
         .unwrap();
+    // CR 118.3: with no card to discard, P2 isn't asked.
+    let session = ChoiceSession::start(w.clone(), run).unwrap();
+    assert!(session.pending().is_none());
+    let card = w.zones.contents(ZoneId::Library(P2))[0];
+    let cause = crate::events::ZoneChangeCause::Other;
+    w.move_card(card, ZoneKind::Hand, None, cause).unwrap();
     let session = ChoiceSession::start(w, run).unwrap();
     assert_eq!(session.pending().unwrap().chooser, P2);
 }

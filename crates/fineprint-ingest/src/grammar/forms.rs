@@ -24,6 +24,8 @@ pub(super) struct ColorGrant {
     declaration: bool,
     index: Option<usize>,
     appearance: Option<usize>,
+    /// What can be chosen instead of a color: its name and the keyword's parameters.
+    other: Option<(String, Value)>,
 }
 
 impl ColorGrant {
@@ -33,6 +35,10 @@ impl ColorGrant {
             return (!self.declaration).then(|| lasting(&effects));
         }
         let mut modes = Vec::new();
+        if let (Some(i), Some((name, params))) = (self.index, &self.other) {
+            effects[i]["modification"]["ability"]["params"] = params.clone();
+            modes.push(json!({"id":name,"effect":[lasting(&effects)]}));
+        }
         for (color, symbol) in [
             ("white", "W"),
             ("blue", "U"),
@@ -171,6 +177,15 @@ pub(super) fn grant(
         }
         choice.index = Some(effects.len());
         let keyword = word.as_str().split_once(' ')?.0.to_ascii_uppercase();
+        if let Some(other) = word.into_inner().next() {
+            // "Protection from colorless or from the color of your choice".
+            let printed = format!("{} from {}", keyword.to_ascii_lowercase(), other.as_str());
+            let Binding::Ability(k) = Binder::new(vocab).bind(&printed, &id) else {
+                return None;
+            };
+            let ability = serde_json::to_value(AbilityAST::Keyword(k)).ok()?;
+            choice.other = Some((other.as_str().to_owned(), ability.get("params")?.clone()));
+        }
         json!({"abilityId":id,"kind":"KEYWORD","keyword":keyword})
     } else if word.as_rule() == Rule::parameter_grant {
         let Binding::Ability(k) = Binder::new(vocab).bind(word.as_str(), &id) else {
@@ -487,6 +502,7 @@ impl Targets {
                 .is_some(),
             index: None,
             appearance: None,
+            other: None,
         };
         let retained = clauses.clone().any(|p| p.as_rule() == Rule::still_type);
         let mut duration = if let Some(d) = clauses.next_if(|p| p.as_rule() == Rule::duration) {

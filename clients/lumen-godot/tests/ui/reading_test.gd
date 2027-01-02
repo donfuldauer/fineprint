@@ -129,6 +129,11 @@ func _series() -> void:
 func _abilities() -> void:
 	var modal := "Choose one or both:\n• Draw a card.\n• Gain 2 life."
 	_check("chosen modes", ", ".join(CardReading.chosen_modes(modal, [[1, 2], [0, 2]])), "Gain 2 life., Draw a card.")
+	# The chapters of a story start with their numbers.
+	var story := "(Add a counter after your draw step.)\nI — Draw a card.\nII, III — Gain 1 life."
+	var chapters := [["c1", [0, 0]], ["c2", [1, 4]], ["c3", [1, 4]]].map(func(c: Array) -> Dictionary: return {"abilityId": c[0], "kind": "TRIGGERED", "textSpan": c[1]})
+	_check("chapters", chapters.map(func(c: Dictionary) -> String: return CardReading.ability_text(story, chapters, c.abilityId)), ["I — Draw a card.", "II, III — Gain 1 life.", "II, III — Gain 1 life."])
+	_check("modes with a price", ", ".join(CardReading.chosen_modes("Choose some.\n+ {1} — Draw a card.\n+ {2}{U} — Gain 2 life.", [[1, 2], [0, 2]])), "Gain 2 life., Draw a card.")
 	_check("two lists", ", ".join(CardReading.chosen_modes(modal + "\nVigilance\n• One.\n• Two.", [[0, 2]])), "Option 1")
 	var state := _state({"battlefield": [_herald(5)]})
 	_check("by id and place", state.ability("OBJ_5", "come"), "When this creature enters, draw a card.")
@@ -256,7 +261,7 @@ func _costs() -> void:
 	var modes := "Choose two —\n• First.\n• Second.\n• Third."
 	_check("modes", [0, 1].map(func(i: int) -> String: return CardReading.mode_words(modes, ["a.m0", "a.m2"], [[0, 3], [2, 3]], i)), ["First.", "Third."])
 	_check("mode without a place", CardReading.mode_words(modes, ["a.m0", "a.m2"], [], 1), "Option 3")
-	_check("colors", [0, 1, 2, 3].map(func(i: int) -> String: return CardReading.mode_words("", ["W", "UR", "UU", "Fly high"], [], i)), ["{W} White", "{U}{R} Blue and red", "{U}{U} Blue", "Fly high"])
+	_check("colors", [0, 1, 2, 3, 4, 5].map(func(i: int) -> String: return CardReading.mode_words("", ["W", "UR", "UU", "Fly high", "UNTAP", "counters"], [], i)), ["{W} White", "{U}{R} Blue and red", "{U}{U} Blue", "Fly high", "Untap", "Counters"])
 	_check("made mana", ["a1.mana.r", "intrinsic:Forest", "token0:W", "a1"].map(CardReading.made_mana), ["Add {R}", "Add {G}", "Add {W}", ""])
 	_check("shown side", Array(CardReading.shown_side("Test Front // Test Back", "Flying\n//\nTrample", "Test Back")), ["Test Back", "Trample"])
 	_check("one side", Array(CardReading.shown_side("Test Front", "Flying", "Other")), ["Test Front", "Flying"])

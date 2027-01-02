@@ -5807,6 +5807,21 @@ impl PayState for World {
     fn mana_output_count(&self, p: PlayerId, id: ObjectId, name: &str) -> usize {
         self.output_picks(p, id, name).len()
     }
+    // What the indices of `output_picks` make.
+    fn mana_output_labels(&self, p: PlayerId, id: ObjectId, name: &str) -> Vec<String> {
+        let ability = self.activation(id, name);
+        let taps = ability
+            .as_ref()
+            .is_none_or(|a| a.cost.contains(&CostAST::TapSource));
+        let made = ability
+            .as_ref()
+            .and_then(|a| self.tap_alternatives(p, id, a))
+            .unwrap_or_else(|| self.production(id, name).into_iter().collect());
+        let law = self.output_law(id, taps);
+        (made.into_iter().flat_map(|units| law.options(units)))
+            .map(|units| units.into_iter().map(land_output::letter).collect())
+            .collect()
+    }
     fn activate_mana_ability_with_output(
         &mut self,
         p: PlayerId,
@@ -6023,22 +6038,22 @@ impl PayState for World {
         let cost_kinds = h
             .costs_paid
             .iter()
-            .filter(|s| {
-                matches!(
-                    s.as_str(),
-                    "mana"
-                        | "life"
-                        | "tap"
-                        | "untap"
-                        | "discard"
-                        | "sacrifice"
-                        | "exile"
-                        | "reveal"
-                        | "remove_counters"
-                        | "add_counters"
-                )
+            .filter_map(|s| {
+                Some(match s.as_str() {
+                    // The history names the mana part also where there was none to spend.
+                    "mana" if h.mana_spent.is_empty() => return None,
+                    // As a mana ability names its {T}.
+                    "tap_source" => "TAP".to_owned(),
+                    "mana" | "life" | "pay_life" | "pay_energy" | "untap_source"
+                    | "exert_source" | "tap_objects" | "untap_objects" | "discard"
+                    | "sacrifice" | "exile_from_zone" | "reveal" | "remove_counters"
+                    | "put_counters" | "return_to_hand" | "put_in_library" | "behold"
+                    | "blight" | "mill" | "forage" | "collect_evidence" | "waterbend" => {
+                        s.to_ascii_uppercase()
+                    }
+                    _ => return None,
+                })
             })
-            .map(|s| s.to_ascii_uppercase())
             .collect();
         let source = self
             .play
@@ -15500,7 +15515,7 @@ mod printed_cost_tests {
                     }
                 },
             };
-            assert_eq!(w.announced_spec(&req, &[]).x_range, Some((0, 5)));
+            assert_eq!(w.announced_spec(&req, &[]).x_range, Some((5, 5)));
             assert!(!w.affordable_with(&req, 0, None));
             assert!(!w.affordable_with(&req, 4, None));
             assert!(w.affordable_with(&req, 5, None));

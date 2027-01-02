@@ -104,7 +104,7 @@ Pieces that solved lines which looked impossible. Look here before you write `en
 | "that many times", "for each …" with several instructions | `{"op":"REPEAT","times":<amount>,"body":[…]}` |
 | "enters with a counter" after a move by this effect | the `MOVE` has `"entryCounters":{"+1/+1":{"LITERAL":1}}` |
 | "when that creature dies this turn" | `CREATE_DELAYED_TRIGGER` with `"thisTurn":true`, `"oneShot":true` and `"captures":{"$victim":{"ref":"TARGET","slot":0}}` |
-| "exiled with ~", "the exiled cards" in another line | both abilities have the same `linkIds`; the second reads `{"zones":["EXILE"],"op":"AND","conditions":[{"pred":"SAME_AS","ref":"LINKED","linkId":…}]}`. Copy the first one's form from `like --node linkIds` |
+| "exiled with ~", "the exiled cards" in another line | both abilities have the same `linkIds`; the second reads `{"zones":["EXILE"],"op":"AND","conditions":[{"pred":"SAME_AS","ref":"LINKED","linkId":…}]}`. Copy the first one's form from `like --node linkIds`. For exiled cards the id is `"action.linked.exiled.shared"`, exactly: the build then links the exiling line, even one that the grammar reads. An id of your own or a suffixed one links nothing |
 | "if {G} was spent" | `{"HISTORY":{"MANA_SPENT_TO_CAST":{"color":{"name":"green"},"ref":"SELF"}}}` as an amount |
 
 A remembered key follows a card that `MOVE` puts into another zone, but not one that `MANIFEST` turns

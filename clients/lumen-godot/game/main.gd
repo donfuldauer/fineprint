@@ -454,6 +454,8 @@ func _deal(setup: UiTypes.MatchSetup, series: MatchSeries, turn: int) -> void:
 	get_tree().create_timer(MatchFlow.PATIENCE, true, false, true).timeout.connect(func() -> void: if working[0] and turn == _starts and menus.visible: menus.busy(true))
 	state.gaps = await collection.gaps_of(series.decks)
 	if turn != _starts: return
+	await collection.learn_kinds()
+	if turn != _starts: return
 	var reply: LumenReply = await host.wait(host.create({
 		"format": setup.format, "seed": setup.seed, "decks": series.decks, "first": series.first,
 		"seats": setup.seats.map(func(s: UiTypes.SeatSetup) -> Dictionary: return {"human": s.human, "difficulty": s.difficulty}),

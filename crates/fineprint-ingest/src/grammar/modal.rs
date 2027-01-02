@@ -710,6 +710,7 @@ pub(super) fn chapters(
         return None;
     }
     let text = render_tokens(&line.body.tokens, "~").to_ascii_lowercase();
+    let line_text = text.clone();
     let read = |text: &str| {
         let body = Core::parse(Rule::mode_body, text)
             .ok()?
@@ -721,11 +722,16 @@ pub(super) fn chapters(
         }
         let mut targets = Targets::default();
         let effect = targets.sequence(vocab, body)?;
-        Some((effect, targets))
+        // CR 107.3i. Checked against the printed words, which a rewording below can drop.
+        effect
+            .iter()
+            .all(|step| super::quantity_forms::value_settles_x(&line_text, step))
+            .then_some((effect, targets))
     };
     let (effect, targets) = read(&text)
         .or_else(|| read(&super::damage_forms::mark(&text)?))
-        .or_else(|| read(&super::quantity_forms::mode_text(&text)?))?;
+        .or_else(|| read(&super::quantity_forms::mode_text(&text)?))
+        .or_else(|| read(&super::quantity_forms::mark(&text)?))?;
     let mut seen = std::collections::BTreeSet::new();
     chapters
         .iter()

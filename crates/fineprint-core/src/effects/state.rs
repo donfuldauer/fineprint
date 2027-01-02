@@ -32,7 +32,7 @@ use super::{
 };
 use crate::choice::definition_errors;
 use crate::choice::{
-    ChoiceContext, ChoiceError, ChoiceReason, ChoiceResponse, Generated, Interrupt,
+    ChoiceContext, ChoiceError, ChoicePayload, ChoiceReason, ChoiceResponse, Generated, Interrupt,
     ResolvedCandidates, ResolvedChoice, generate_request,
 };
 use crate::events::{CounterTarget, GameEvent, Outcome, ZoneChangeCause};
@@ -621,6 +621,7 @@ fn ask_yes_no(
     ctx: &EvalContext,
     chooser: PlayerId,
     cr: &str,
+    words: &str,
 ) -> Result<bool, Interrupt> {
     let spec = effective_spec(None, ChoiceKind::YesNo);
     let resolved = ResolvedChoice {
@@ -638,11 +639,16 @@ fn ask_yes_no(
     };
     match generate_request(choices.next_request_id(), &spec, resolved)? {
         Generated::Random => Err(failure("a default yes or no choice is never random")),
-        Generated::Ask(request) => match choices.ask(request)? {
-            ChoiceResponse::Yes => Ok(true),
-            ChoiceResponse::No => Ok(false),
-            _ => Err(failure("expected a yes or no answer")),
-        },
+        Generated::Ask(mut request) => {
+            if let ChoicePayload::ChooseOptionalTrigger { description } = &mut request.payload {
+                words.clone_into(description);
+            }
+            match choices.ask(request)? {
+                ChoiceResponse::Yes => Ok(true),
+                ChoiceResponse::No => Ok(false),
+                _ => Err(failure("expected a yes or no answer")),
+            }
+        }
     }
 }
 
@@ -1077,7 +1083,7 @@ fn mutate_merge<H: StateHost>(
         return Ok(());
     };
     // CR 702.140c: the spell's controller chooses on top or on the bottom ("on top?").
-    let on_top = ask_yes_no(choices, ctx, ctx.controller, "CR 702.140c")?;
+    let on_top = ask_yes_no(choices, ctx, ctx.controller, "CR 702.140c", "Put it on top")?;
     // CR 731.2b: it merges; the result has not just entered the battlefield (no zone event).
     let merged = host.merge(spell, target, on_top).map_err(host_err)?;
     // CR 702.140d: "whenever this creature mutates" sees the merge.
@@ -1332,7 +1338,13 @@ fn explore_one<H: StateHost>(
         // CR 701.44a: the player may put the revealed card into the graveyard.
         if let Some(card) = nonland
             && host.zones().object(card).map(|r| r.zone) == Some(ZoneId::Library(controller))
-            && ask_yes_no(choices, ctx, controller, "CR 701.44a")?
+            && ask_yes_no(
+                choices,
+                ctx,
+                controller,
+                "CR 701.44a",
+                "Put the revealed card into your graveyard",
+            )?
         {
             emit_events(
                 host,
@@ -1495,7 +1507,13 @@ fn discover<H: StateHost>(
     }
     if let Some(card) = found {
         // CR 701.57a: the player may cast it without paying its mana cost; else to the hand.
-        let cast = if ask_yes_no(choices, ctx, player, "CR 701.57a")? {
+        let cast = if ask_yes_no(
+            choices,
+            ctx,
+            player,
+            "CR 701.57a",
+            "Cast the discovered card without paying its mana cost",
+        )? {
             host.cast_free(choices, player, card, n)?
         } else {
             false

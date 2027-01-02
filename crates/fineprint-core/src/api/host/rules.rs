@@ -972,8 +972,9 @@ impl World {
                     cr: "CR 702.94a".into(),
                     source: Some(id),
                 },
-                min: 1,
-                max: 1,
+                // A maximum of 0: nothing to decide, asked only so that the asking tells nothing.
+                min: u64::from(may),
+                max: u64::from(may),
                 // The question itself names a card in a hidden zone.
                 hidden: true,
                 reveal_to: vec![],
@@ -1025,8 +1026,9 @@ impl World {
                     cr: "CR 103.5".into(),
                     source: with,
                 },
-                min: 1,
-                max: 1,
+                // A maximum of 0: nothing to decide, asked only so that the asking tells nothing.
+                min: u64::from(with.is_some()),
+                max: u64::from(with.is_some()),
                 hidden: true,
                 reveal_to: vec![],
                 default_on_timeout: ChoiceResponse::No,

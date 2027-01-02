@@ -7,7 +7,7 @@ import {
   type Answer, type CardView, type ChoiceAdvice, type GameOver, type ImportStep, type Integer, type ManaCost, type PendingChoice, type View,
 } from "@fineprint/wasm";
 import { Bot } from "./bot";
-import { freeTap, partOf, sameTriggers } from "./taps";
+import { freeTap, partOf, sameEntry, sameTriggers } from "./taps";
 import type { CardGaps, DeckCheck, DeckIssue, DomainEvent, Frame, HostApi, LoadStep, MatchRequest, PaymentPreview, Preferences, Verdict } from "./protocol";
 
 const seatId = (n: Integer) => "PLAYER_" + n;
@@ -173,6 +173,20 @@ export class MatchHost implements HostApi {
     return gaps;
   }
 
+  kinds(printed: Record<string, string[]>): Record<string, string> {
+    const engine = this.need(), kinds: Record<string, string> = {};
+    for (const [id, words] of Object.entries(printed)) {
+      let known: string[] = [];
+      try {
+        known = (engine.getCardDefinition(id) as unknown as { faces: { subtypes?: string[] }[] }).faces[0]?.subtypes ?? [];
+      } catch { /* A card that only the deck file has. */ }
+      const ours = known.filter((k) => !words.includes(k)), theirs = words.filter((w) => !known.includes(w));
+      // Two of them could be meant either way.
+      if (ours.length === 1 && theirs.length === 1) kinds[ours[0]] ??= theirs[0];
+    }
+    return kinds;
+  }
+
   catalog() {
     return this.need().getCardCatalog();
   }
@@ -302,6 +316,8 @@ export class MatchHost implements HostApi {
       const card = (id: string) => battlefield.find((c) => c.objectId === id && !c.status?.faceDown)?.cardDefId;
       return sameTriggers(q.payload.triggers, card) ? { orderTriggers: { order: q.payload.triggers.map((_, i) => i) } } : null;
     }
+    const only = this.single(q);
+    if (only) return only;
     if (q.choiceType !== "PRIORITY_ACTION" || !this.prefs.autoPass || !q.payload.canPass) return null;
     const engine = this.need();
     const view = engine.getPlayerView(this.session, q.chooser);
@@ -323,6 +339,31 @@ export class MatchHost implements HostApi {
       if (step === "DECLARE_BLOCKERS" && combat) return null;
     } else if ((step === "DECLARE_ATTACKERS" && combat) || step === "END") return null;
     return "passPriority";
+  }
+
+  /** The answer to a question that offers a single one. */
+  private single(q: PendingChoice): Answer | null {
+    switch (q.choiceType) {
+      // A card was asked for, and there is none.
+      case "CHOOSE_OPTIONAL_TRIGGER": return Number(q.max) === 0 ? "no" : null;
+      case "CHOOSE_MODES":
+        return q.payload.labels.length === 1 && Number(q.min) === 1 && Number(q.max) === 1 && !q.payload.modeCosts[0] ? { selectModes: { modes: [0] } } : null;
+      case "CHOOSE_TARGETS": {
+        // All that there is has to be a target. A spell shows it, since it can still be taken back.
+        const [slot, ...more] = q.payload.slots, count = slot?.legal.length ?? 0;
+        return !this.casting && !q.payload.mayKeepIllegal && !more.length && count && Number(slot.min) === count && Number(slot.max) === count
+          ? { selectTargets: { targets: [slot.legal] } } : null;
+      }
+      case "CHOOSE_PLAYER": return q.payload.players.length === 1 && Number(q.min) === 1 ? { submitPlayer: { player: q.payload.players[0] } } : null;
+      case "CHOOSE_REPLACEMENT_EFFECT": return sameEntry(q.payload.event, q.payload.effects) ? { selectReplacement: { index: 0 } } : null;
+      case "CHOOSE_COSTS_AND_X": {
+        // The way to cast the spell was picked with the action, and nothing else is open.
+        const { alternativeCosts, additionalCosts, xRange, symbolSlots, harmonizeCandidates } = q.payload, own = q.defaultOnTimeout;
+        return alternativeCosts.length === 1 && !additionalCosts.length && !xRange && !symbolSlots.length && !harmonizeCandidates.length
+          && typeof own === "object" && "configureCosts" in own && own.configureCosts.alternative !== null ? own : null;
+      }
+      default: return null;
+    }
   }
 
   next(): Frame {

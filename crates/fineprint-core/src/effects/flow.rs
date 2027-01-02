@@ -28,7 +28,7 @@ use super::{
 };
 use crate::choice::definition_errors;
 use crate::choice::{
-    ChoiceContext, ChoiceError, ChoiceReason, ChoiceResponse, Generated, Interrupt,
+    ChoiceContext, ChoiceError, ChoicePayload, ChoiceReason, ChoiceResponse, Generated, Interrupt,
     ResolvedCandidates, ResolvedChoice, WorkLimit, WorkLimitKind, generate_request,
 };
 use crate::interp::{EvalContext, Ignored, Referent, eval_predicate_player, resolve_reference};
@@ -487,7 +487,10 @@ fn dispatch<H: FlowHost>(
             // shared action. Replay reconstructs exactly this local group.
             let mut agreed = Vec::new();
             for p in players_of(host, ctx, player)? {
-                if ask_yes_no(choices, ctx, p, "CR 608.2d")? {
+                // The body names the one who decides by the variable.
+                let decider = PlayerSelectorAST::Ref(ReferenceAST::Bound { var: var.clone() });
+                let words = super::describe::optional_part(&decider, body);
+                if ask_about(choices, ctx, p, "CR 608.2d", words)? {
                     agreed.push(Referent::Player(p));
                 }
             }
@@ -591,12 +594,14 @@ fn dispatch<H: FlowHost>(
                 }
             };
             let written = repeated.as_deref().unwrap_or(cost.as_slice());
+            let required = *mandatory == Some(true)
+                || body.is_empty() && life_already_chosen(cost_x.as_ref(), written);
             let paid = match first_player(host, ctx, payer)? {
                 Some(p) => host.pay_resolution_cost(
                     choices,
                     p,
                     printed.as_ref().map_or(written, |c| c.as_slice()),
-                    *mandatory == Some(true),
+                    required,
                     &mut success,
                 )?,
                 None => false,
@@ -647,6 +652,22 @@ fn dispatch<H: FlowHost>(
 // ---------------------------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------------------------
+
+// CR 119.4, 608.2d. "Pay any amount of life": choosing the number was the decision, so the
+// payment of that much life isn't offered a second time.
+fn life_already_chosen(
+    cost_x: Option<&ValueExpressionAST>,
+    cost: &[fineprint_dsl::ability::CostAST],
+) -> bool {
+    use fineprint_dsl::ability::CostAST;
+    matches!(cost_x, Some(ValueExpressionAST::Memory(key)) if key.starts_with("resolution.number."))
+        && matches!(
+            cost,
+            [CostAST::PayLife {
+                amount: ValueExpressionAST::X
+            }]
+        )
+}
 
 // CR 105.4, 201.4, 205.3. A name is one registered string, including
 // punctuation. The generic name validator checks syntax only, so also
@@ -1844,6 +1865,35 @@ fn follow_departures<H: FlowHost>(
     Ok(())
 }
 
+/// CR 401.4, 701.24a. The libraries that `body` begins to fill and shuffles before anything else
+/// happens to them.
+pub(crate) fn shuffled_next<H: FlowHost>(
+    host: &H,
+    ctx: &EvalContext,
+    body: &[Instruction],
+) -> Vec<PlayerId> {
+    let fills = |i: &Instruction| {
+        matches!(
+            i,
+            Instruction::Move {
+                to_zone: fineprint_dsl::expr::Zone::Library,
+                choice: None,
+                ..
+            }
+        )
+    };
+    if !body.first().is_some_and(fills) {
+        return Vec::new();
+    }
+    (body.iter().skip_while(|i| fills(i)))
+        .map_while(|i| match i {
+            Instruction::Shuffle { player } => players_of(host, ctx, player).ok(),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
 /// Runs `body` in order through the host (CR 608.2c); a failure stops it and propagates.
 fn run_body<H: FlowHost>(
     host: &mut H,
@@ -1852,12 +1902,14 @@ fn run_body<H: FlowHost>(
     body: &[Instruction],
 ) -> Result<(), Interrupt> {
     let mut previous = None;
-    for instruction in body {
+    for (at, instruction) in body.iter().enumerate() {
         if host.work_exhausted() {
             break;
         }
         let mark = host.event_mark();
-        if let Some(key) = measured_key(instruction) {
+        let shuffled = shuffled_next(host, ctx, &body[at..]);
+        let outer = std::mem::replace(&mut choices.shuffled_next, shuffled);
+        let done = if let Some(key) = measured_key(instruction) {
             let value = previous
                 .and_then(|(start, step)| host.measured_result(start, step, key))
                 .ok_or_else(|| unsupported("missing or incompatible preceding action"))?;
@@ -1865,10 +1917,12 @@ fn run_body<H: FlowHost>(
             scope
                 .chosen
                 .insert(key.to_owned(), crate::interp::ChosenValue::Number(value));
-            host.execute_nested(choices, &scope, instruction)?;
+            host.execute_nested(choices, &scope, instruction)
         } else {
-            host.execute_nested(choices, ctx, instruction)?;
-        }
+            host.execute_nested(choices, ctx, instruction)
+        };
+        choices.shuffled_next = outer;
+        done?;
         previous = Some((mark, instruction));
     }
     Ok(())
@@ -2111,15 +2165,31 @@ pub(crate) fn ask_yes_no(
     chooser: PlayerId,
     cr: &str,
 ) -> Result<bool, Interrupt> {
+    ask_about(choices, ctx, chooser, cr, String::new())
+}
+
+/// [`ask_yes_no`] that says what is offered.
+pub(super) fn ask_about(
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    chooser: PlayerId,
+    cr: &str,
+    words: String,
+) -> Result<bool, Interrupt> {
     let spec = effective_spec(None, ChoiceKind::YesNo);
     let r = resolved(ctx, chooser, ResolvedCandidates::None, 1, 1, Vec::new(), cr);
     match generate_request(choices.next_request_id(), &spec, r)? {
         Generated::Random => Err(failure("a default yes or no choice is never random")),
-        Generated::Ask(request) => match choices.ask(request)? {
-            ChoiceResponse::Yes => Ok(true),
-            ChoiceResponse::No => Ok(false),
-            _ => Err(failure("expected a yes or no answer")),
-        },
+        Generated::Ask(mut request) => {
+            if let ChoicePayload::ChooseOptionalTrigger { description } = &mut request.payload {
+                *description = words;
+            }
+            match choices.ask(request)? {
+                ChoiceResponse::Yes => Ok(true),
+                ChoiceResponse::No => Ok(false),
+                _ => Err(failure("expected a yes or no answer")),
+            }
+        }
     }
 }
 
@@ -2153,7 +2223,8 @@ fn may<H: FlowHost>(
             return Ok(());
         }
     }
-    if ask_yes_no(choices, ctx, decider, "CR 608.2d")? {
+    let words = super::describe::optional_part(player, body);
+    if ask_about(choices, ctx, decider, "CR 608.2d", words)? {
         run_body(host, choices, ctx, body)?;
     }
     Ok(())

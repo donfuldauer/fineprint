@@ -72,6 +72,7 @@ static func context(send: Callable, change := {}) -> UiTypes.DecisionContext:
 		return "Add {%s}" % f.land_colors[0] if f and f.land_colors else "Tap: add one mana"
 	c.legal = func(_answer: Variant) -> Dictionary: return {"legal": true, "failures": [], "redacted": false, "invalidChoice": false}
 	c.can_mulligan = change.get("canMulligan", true)
+	c.kinds.assign(change.get("kinds", {}))
 	c.casting = change.get("casting", "")
 	if change.get("cancel", false): c.cancel = func() -> void: print("cancel")
 	if "legal" in change: c.legal = change.legal

@@ -239,3 +239,88 @@ fn req_ing_009_target_that_the_same_player_controls() {
         assert!(!slot["selector"].to_string().contains("TARGET"), "{slot}");
     }
 }
+
+/// REQ-ING-005. CR 608.2. A spell is not among the creatures that it names, so its "other" is
+/// other than its target, than the target that deals the damage, or than its new tokens.
+#[test]
+fn req_ing_005_other_in_a_spell_is_other_than_what_it_named() {
+    let not_target = json!({"op":"NOT","condition":{"pred":"SAME_AS","ref":"TARGET","slot":0}});
+    for text in [
+        "Choose target creature you control. It deals damage equal to its power to each other creature. You gain 2 life.",
+        "Put a charge counter on target creature you control. Other creatures you control get +0/+3 until end of turn.",
+        "Put a charge counter on target creature you control.\nOther creatures you control get +0/+3 until end of turn.",
+    ] {
+        let abilities = read("Instant", text);
+        let last = abilities.last().unwrap();
+        let found = last[0]["effect"].to_string();
+        assert!(found.contains(&not_target.to_string()), "{text}: {found}");
+        let own = json!({"op":"NOT","condition":{"pred":"SAME_AS","ref":"SELF"}});
+        assert!(!found.contains(&own.to_string()), "{text}: {found}");
+    }
+    let tokens = read(
+        "Sorcery",
+        "Create two 1/1 white Soldier creature tokens. Destroy all other creatures.",
+    );
+    let key = &tokens[0][0]["effect"][0]["modifiers"]["rememberAs"];
+    assert!(key.is_string(), "{tokens:?}");
+    assert!(
+        tokens[0][0]["effect"][1]["objects"].to_string().contains(
+            &json!({"op":"NOT","condition":{"pred":"SAME_AS","ref":"REMEMBERED","key":key}})
+                .to_string()
+        ),
+        "{tokens:?}"
+    );
+    let second = read(
+        "Instant",
+        "Put a charge counter on target creature you control. It deals damage equal to its power to up to one other target creature.",
+    );
+    assert_eq!(
+        second[0][0]["targets"][1]["previous"], "DIFFERENT",
+        "{second:?}"
+    );
+    assert!(!second[0][0]["targets"][1].to_string().contains("SELF"));
+    // A second target without its own exclusion is left as it was read.
+    let pair = read(
+        "Instant",
+        "Target creature you control fights another target creature.",
+    );
+    assert_eq!(
+        pair[0][0]["targets"][1]["previous"], "DIFFERENT",
+        "{pair:?}"
+    );
+    // A permanent's own "other" stays other than itself.
+    let own = read(
+        "Creature",
+        "When this creature enters, it deals 7 damage to each other creature.",
+    );
+    assert!(
+        own[0][0]["effect"]
+            .to_string()
+            .contains(r#""ref":"SELF"}}"#),
+        "{own:?}"
+    );
+    // With nothing named before it, "other" leaves out only the spell.
+    read(
+        "Instant",
+        "Other creatures you control gain first strike until end of turn.",
+    );
+    // Nothing says what these are other than.
+    let card = parse(
+        "Sorcery",
+        "Goblins you control get +3/+0 until end of turn. Other creatures you control get +0/+3 until end of turn.",
+    );
+    assert!(!card.fully_parsed(), "{:?}", card.abilities);
+}
+
+/// REQ-ING-005. CR 107.3i. Both instructions joined by "and" get the X that the line defines.
+#[test]
+fn req_ing_005_a_defined_x_reaches_both_joined_instructions() {
+    let line = read(
+        "Sorcery",
+        "Create three 1/1 red Goblin creature tokens. Put X charge counters on each of them and you gain X life, where X is the number of colors of mana spent to cast this spell.",
+    );
+    let repeat = &line[0][0]["effect"][1];
+    assert!(repeat["withX"].is_object(), "{line:?}");
+    assert_eq!(repeat["body"][0]["op"], "PUT_COUNTERS");
+    assert_eq!(repeat["body"][1]["op"], "GAIN_LIFE");
+}

@@ -234,12 +234,14 @@ function modes(q: Of<"CHOOSE_MODES">, ctx: Context) {
 function costs(q: Of<"CHOOSE_COSTS_AND_X">, ctx: Context) {
   const { alternativeCosts, additionalCosts, xRange, symbolSlots, harmonizeCandidates } = q.payload;
   const only = !alternativeCosts.length && !xRange && !symbolSlots.length && !harmonizeCandidates.length && additionalCosts.length === 1;
-  const p = new Panel(q, ctx, "dock", xRange && !alternativeCosts.length && !additionalCosts.length ? "Choose X"
-    : only ? "Pay the extra cost?" : alternativeCosts.length ? "How do you want to pay?" : "Set the cost");
-  origin(p);
   // The panel starts from the engine's own answer: some casts need one of the other costs.
   const own = q.defaultOnTimeout, start = typeof own === "object" && "configureCosts" in own ? own.configureCosts : null;
   let alternative = start?.alternative ?? null, harmonize = start?.harmonize ?? null;
+  // A cast that was started for another cost has no way back to the regular one.
+  const regular = alternative === null ? ["Regular cost"] : [], skip = regular.length, ways = alternativeCosts.length && alternativeCosts.length + skip;
+  const p = new Panel(q, ctx, "dock", xRange && ways < 2 && !additionalCosts.length ? "Choose X"
+    : only ? "Pay the extra cost?" : ways > 1 ? "How do you want to pay?" : "Set the cost");
+  origin(p);
   let x: bigint | null = xRange ? BigInt(start?.x ?? xRange[0]) : null;
   const added = new Selection(additionalCosts.map((_, i) => i), 0, additionalCosts.length);
   added.chosen.push(...(start?.additional ?? []));
@@ -256,8 +258,8 @@ function costs(q: Of<"CHOOSE_COSTS_AND_X">, ctx: Context) {
     });
     p.watch(() => rows.forEach((r, i) => p.mark(r, i === at ? 1 : 0, false)));
   };
-  if (alternativeCosts.length)
-    single("Pay with", ["Regular cost", ...alternativeCosts.map((c) => say(c)[0])].map((text) => ({ text })), alternative === null ? 0 : alternative + 1, (i) => { alternative = i ? i - 1 : null; });
+  if (ways > 1)
+    single("Pay with", [...regular, ...alternativeCosts.map((c) => say(c)[0])].map((text) => ({ text })), alternative ?? 0, (i) => { alternative = i < skip ? null : i - skip; });
   // "This, or else that" is one choice out of two.
   const either = additionalCosts.map((c) => say(c).length > 1);
   either.forEach((two, i) => {
@@ -353,7 +355,9 @@ function targets(q: Of<"CHOOSE_TARGETS">, ctx: Context) {
     return { sel, keys, fits, hint, grouped: !!groups?.length, totalFits, used, amounts };
   });
   const names = p.names(slotsOf.flatMap((s) => s.keys));
-  const several = slots.length > 1 || slots.some((s) => s.max > 1);
+  // A part of the spell that takes no target this time isn't shown.
+  const used = slotsOf.filter((s) => s.keys.length || s.sel.max > 0), asked = used.length ? used : slotsOf;
+  const several = asked.length > 1 || asked.some((s) => s.sel.max > 1);
   if (several) p.title.textContent = "Choose targets";
   const toggle = (slot: number, i: number) => {
     const s = slotsOf[slot];
@@ -366,7 +370,9 @@ function targets(q: Of<"CHOOSE_TARGETS">, ctx: Context) {
     p.changed();
   };
   slotsOf.forEach((s, n) => {
-    if (several) p.body.append(el("h3", "", (slots.length > 1 ? "Target " + (n + 1) + " · " : "") + range(s.sel.min, s.sel.max).toLowerCase()));
+    const at = asked.indexOf(s) + 1;
+    if (!at) return;
+    if (several) p.body.append(el("h3", "", (asked.length > 1 ? "Target " + at + " · " : "") + range(s.sel.min, s.sel.max).toLowerCase()));
     if (slots[n].previous || (s.grouped && s.sel.max > 1)) p.body.append(el("p", "lx-hint", s.hint));
     const total = slots[n].total;
     if (total) {
@@ -378,7 +384,7 @@ function targets(q: Of<"CHOOSE_TARGETS">, ctx: Context) {
           (s.totalFits() ? "" : " · Over the limit");
       });
     }
-    const box = p.list("Target " + (n + 1));
+    const box = p.list("Target " + at);
     const rows = s.keys.map((key, i) => {
       const label = names.get(key)! + (s.amounts.has(key) ? " · " + s.amounts.get(key) : "");
       const r = p.row({ key, label, icon: icon(key.startsWith("PLAYER") ? "person" : "diamond"), press: () => toggle(n, i) });
@@ -845,6 +851,8 @@ function choosePlayer(q: Of<"CHOOSE_PLAYER">, ctx: Context) {
 }
 
 const COLOR_SYMBOL: Record<string, string> = { WHITE: "W", BLUE: "U", BLACK: "B", RED: "R", GREEN: "G", COLORLESS: "C", W: "W", U: "U", B: "B", R: "R", G: "G", C: "C" };
+/** A kind that the engine only numbers. */
+const NAMELESS = /^[A-Z][a-z]+\d{3}$/;
 function value(q: Of<"CHOOSE_OPTION_OR_VALUE">, ctx: Context) {
   const { optionType, allowed } = q.payload, number = /^(number|value)$/i.test(optionType);
   const p = new Panel(q, ctx, "dock", number ? "Choose a number" : "Choose " + (/^[aeiou]/i.test(optionType) ? "an " : "a ") + words(optionType).toLowerCase());
@@ -859,17 +867,23 @@ function value(q: Of<"CHOOSE_OPTION_OR_VALUE">, ctx: Context) {
   }
   const colors = allowed.length > 0 && allowed.every((t) => COLOR_SYMBOL[t.toUpperCase()]);
   const box = p.list(words(optionType), colors ? "swatches" : "list");
-  const rows = allowed.map((text) => {
+  // No loaded card has a kind without a word of its own. It stays out of the list.
+  const named = allowed.filter((text) => ctx.kinds?.[text] || !NAMELESS.test(text)), offered = named.length ? named : allowed;
+  const spoken = (text: string) => ctx.kinds?.[text] ?? text;
+  const rows = offered.map((text) => {
     const run = () => p.send({ submitChoiceValue: { value: { text } } });
     const listed = cardOption(text), face = listed && ctx.card?.(listed.id);
     const node = face ? p.row({ label: listed.name, sub: listed.about, face, instant: true, press: run }) : colors ? button("lx-swatch", run, ctx.manaGlyph(COLOR_SYMBOL[text.toUpperCase()], 40), el("span", "", words(text)))
-      : p.row({ label: text, node: /^[A-Z_]+$/.test(text) ? words(text) : text, instant: true, icon: icon("diamond"), press: run });
-    box.append(node);
+      : p.row({ label: spoken(text), node: /^[A-Z_]+$/.test(text) ? words(text) : spoken(text), instant: true, icon: icon("diamond"), press: run });
     return node;
   });
+  // Words of the cards stand where the alphabet puts them.
+  const order = offered.map((text, i) => ({ text: spoken(text), node: rows[i] }));
+  if (order.some(({ text }, i) => text !== offered[i])) order.sort((a, b) => a.text.localeCompare(b.text, "en"));
+  box.append(...order.map((o) => o.node));
   if (rows.length > 8) {
     const input = attrs(el("input"), { type: "search", placeholder: "Search " + rows.length + " options", "aria-label": "Search options" });
-    input.oninput = () => rows.forEach((r, i) => { r.hidden = !allowed[i].toLowerCase().includes(input.value.trim().toLowerCase()); });
+    input.oninput = () => order.forEach(({ text, node }) => { node.hidden = !text.toLowerCase().includes(input.value.trim().toLowerCase()); });
     box.before(el("label", "lx-input", icon("search"), input));
   }
   p.noMain();

@@ -53,6 +53,7 @@ class Slot:
 
 var _slots: Array[Slot] = []
 var _names: Dictionary
+var _asked: Array[Slot] = []
 var _several := false
 
 func _build() -> void:
@@ -83,18 +84,22 @@ func _build() -> void:
 			var i := slot.keys.find(target_key(t))
 			if i >= 0 and i not in slot.sel.chosen and slot.sel.chosen.size() < slot.sel.high: slot.sel.chosen.append(i)
 		_slots.append(slot)
-	_several = _slots.size() > 1 or _slots.any(func(s: Slot) -> bool: return s.sel.high > 1)
+	# A part of the spell that takes no target this time isn't shown.
+	_asked = _slots.filter(func(s: Slot) -> bool: return not s.keys.is_empty() or s.sel.high > 0)
+	if _asked.is_empty(): _asked = _slots
+	_several = _asked.size() > 1 or _asked.any(func(s: Slot) -> bool: return s.sel.high > 1)
 	title("Choose targets" if _several else "Choose a target")
 	origin()
 	var all: Array[String] = []
 	for s in _slots: all.append_array(s.keys)
 	_names = names(all)
-	for n in _slots.size(): _list(n)
+	for n in _slots.size(): if _slots[n] in _asked: _list(n)
 	foldable(all.size())
 
 func _list(n: int) -> void:
 	var s := _slots[n]
-	if _several: heading(("Target %d · " % (n + 1) if _slots.size() > 1 else "") + span(s.sel.low, s.sel.high).to_lower())
+	var at := _asked.find(s) + 1
+	if _several: heading(("Target %d · " % at if _asked.size() > 1 else "") + span(s.sel.low, s.sel.high).to_lower())
 	if not s.previous.is_empty() or (not s.groups.is_empty() and s.sel.high > 1): heading(s.hint())
 	if not s.metric.is_empty():
 		var tally := UiKit.label("", &"Hint", true)
@@ -103,7 +108,7 @@ func _list(n: int) -> void:
 			tally.text = "Total %s %d of %d" % [s.metric, s.total(), s.cap]
 			if s.total() > s.cap: tally.text += " · Over the limit"
 		)
-	var box := list("Target %d" % (n + 1))
+	var box := list("Target %d" % at)
 	var rows: Array[OptionRow] = []
 	for i in s.keys.size():
 		var text := str(_names[s.keys[i]])

@@ -379,6 +379,8 @@ export interface DecisionContext {
   beside?: string[];
   /** Printed face of a loaded card, by its card id. Null when it is not loaded. */
   card?(id: string): CardFace | null;
+  /** Printed words of subtypes that the engine knows by other names. */
+  kinds?: Record<string, string>;
   /** Number of items on the stack, so "Pass" can read "Resolve" or "Next". */
   stack: number;
   step: string;

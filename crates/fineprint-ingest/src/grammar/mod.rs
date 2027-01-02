@@ -27,6 +27,7 @@ mod activated;
 pub(crate) use activated::{equipment_terms, keyword_payments};
 mod actors;
 mod amounts;
+mod antecedent;
 mod chance;
 mod chosen;
 mod clauses;
@@ -796,7 +797,7 @@ impl<'a> Grammar<'a> {
                     .unsupported
                     .retain(|k| !k.eq_ignore_ascii_case("visit"));
             }
-            for a in covered {
+            for &a in &covered {
                 if lines[a].residue.is_empty() {
                     readings::cover_keywords(
                         &face.abilities[a].original,
@@ -821,6 +822,7 @@ impl<'a> Grammar<'a> {
                 self.continued_lines(face, f, printed, &mut lines);
             }
             distinct_targets(&mut lines);
+            self.bind_others(record, (f, face), &mut lines, &covered);
             abilities.push(lines);
         }
         ParsedCard {
@@ -838,6 +840,54 @@ impl<'a> Grammar<'a> {
             faces,
             keywords,
             abilities,
+        }
+    }
+
+    /// Binds "other" to what the spell named before it (see `antecedent`). A grammar-read line
+    /// where that can't be told takes its written reading, or stays unread.
+    fn bind_others(
+        &self,
+        record: &NormalizedCardRecord,
+        (f, face): (usize, &TokenizedFace),
+        lines: &mut [ParsedAbility],
+        covered: &[usize],
+    ) {
+        let spell = record.faces.get(f).is_some_and(|face| {
+            face.card_types
+                .iter()
+                .any(|t| matches!(t.as_str(), "Instant" | "Sorcery"))
+        });
+        let mut named = antecedent::Antecedents::default();
+        let mut again = false;
+        for (a, (line, source)) in lines.iter_mut().zip(&face.abilities).enumerate() {
+            if line.ast.is_empty() || covered.contains(&a) {
+                continue;
+            }
+            if let Some(ast) = named.bind(line, &source.original, spell) {
+                line.ast = ast;
+                continue;
+            }
+            again = true;
+            let mut mode_costs = std::collections::BTreeMap::new();
+            *line = match self.written(record, (f, a), &face.abilities, &mut mode_costs) {
+                Some(ast) => ParsedAbility {
+                    mode_costs,
+                    required_native: activated::native_dependencies(&ast),
+                    ast,
+                    confidence: 100,
+                    residue: String::new(),
+                },
+                None => ParsedAbility {
+                    ast: vec![],
+                    required_native: vec![],
+                    mode_costs,
+                    confidence: 0,
+                    residue: source.original.clone(),
+                },
+            };
+        }
+        if again {
+            distinct_targets(lines);
         }
     }
 

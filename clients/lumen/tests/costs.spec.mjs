@@ -51,19 +51,20 @@ test("REQ-CAST-001: the cost panel starts from the default answer", async ({ pag
   const start = { alternative: 1, additional: [1], x: 3, symbol_options: [1], harmonize: 8 };
   await ask(page, { configureCosts: start });
   const pressed = (name) => page.getByRole("button", { name, exact: true }).getAttribute("aria-pressed");
-  expect([await pressed("Regular cost"), await pressed("First"), await pressed("Second")]).toEqual(["false", "false", "true"]);
+  expect([await pressed("First"), await pressed("Second")]).toEqual(["false", "true"]);
+  await expect(page.getByRole("button", { name: "Regular cost", exact: true })).toHaveCount(0);
   expect([await pressed("None"), await pressed("OBJ_7"), await pressed("OBJ_8")]).toEqual(["false", "false", "true"]);
   await expect(page.getByRole("spinbutton")).toHaveValue("3");
   await expect(page.getByRole("slider")).toHaveValue("3");
   await expect(page.getByRole("radio", { name: "Blue" })).toHaveAttribute("aria-checked", "true");
   expect(await confirm(page)).toEqual({ configureCosts: start });
 
-  // Every part can still be changed, back to the regular cost too.
+  // Every part can still be changed, but a cast for another cost has no way back to the regular one.
   await ask(page, { configureCosts: start });
-  await page.getByRole("button", { name: "Regular cost", exact: true }).click();
+  await page.getByRole("button", { name: "First", exact: true }).click();
   await page.getByRole("button", { name: "Extra", exact: true }).click();
   await page.getByRole("button", { name: "None", exact: true }).click();
-  expect(await confirm(page)).toEqual({ configureCosts: { ...start, alternative: null, additional: [], harmonize: null } });
+  expect(await confirm(page)).toEqual({ configureCosts: { ...start, alternative: 0, additional: [], harmonize: null } });
 
   const regular = { alternative: null, additional: [], x: 1, symbol_options: [0], harmonize: null };
   await ask(page, { configureCosts: regular });
@@ -101,6 +102,18 @@ test("REQ-CAST-001 narrows choices to a shared subtype", async ({ page }) => {
   await expect(page.getByText("Choose targets that share a creature type.")).toBeVisible();
   expect(await page.evaluate(() => [window.pick(21), window.pick(23), window.pick(22)])).toEqual([true, false, true]);
   expect(await confirm(page)).toEqual({ selectTargets: { targets: [legal.slice(0, 2)] } });
+});
+
+test("REQ-CAST-001: a part of a spell without a target this time is not shown", async ({ page }) => {
+  await page.goto("about:blank");
+  await page.addScriptTag({ content: script });
+  const slot = (count, ...ids) => ({ min: count, max: count, legal: ids.map((object) => ({ object })), current: [] });
+  const payload = { slots: [slot(0), slot(1, 21, 22)], mayKeepIllegal: false };
+  await ask(page, null, undefined, { q: { choiceType: "CHOOSE_TARGETS", payload } });
+  await expect(page.getByRole("heading", { name: "Choose a target", exact: true })).toBeVisible();
+  await expect(page.getByText("Nothing can be targeted here.")).toHaveCount(0);
+  await page.evaluate(() => window.pick(22));
+  expect(await confirm(page)).toEqual({ selectTargets: { targets: [[], [{ object: 22 }]] } });
 });
 
 test("REQ-API-002: triggers stand in resolving order and the answer is in stack order", async ({ page }) => {
@@ -228,4 +241,14 @@ test("REQ-CORE-004: a choice of cards says what it is for and shows what else is
   await ask(page, "no", null, select("CR 701.9b", [5, 6], { beside: ["OBJ_7", "HAND_2_1"] }));
   await expect(page.getByRole("list", { name: "You also see" }).getByRole("listitem")).toHaveCount(2);
   expect(await page.evaluate(() => window.pick(7))).toBe(false);
+});
+
+test("REQ-API-002: a list of creature types uses the words of the cards", async ({ page }) => {
+  await page.goto("about:blank");
+  await page.addScriptTag({ content: script });
+  const q = { choiceType: "CHOOSE_OPTION_OR_VALUE", payload: { optionType: "creature type", allowed: ["Angel", "Kin001", "Kin002", "Scout"] } };
+  await ask(page, null, undefined, { q, ctx: { kinds: { Kin002: "Bramblekin" } } });
+  expect(await page.locator(".lx-decision .list button").allInnerTexts()).toEqual(["Angel", "Bramblekin", "Scout"]);
+  await page.getByText("Bramblekin").click();
+  expect(await page.evaluate(() => window.answer)).toEqual({ submitChoiceValue: { value: { text: "Kin002" } } });
 });

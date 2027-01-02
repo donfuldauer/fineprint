@@ -550,9 +550,11 @@ fn req_event_002_reflexive_payment_queues_once_only_if_paid() {
         } else {
             ChoiceResponse::DeclineOptionalPayment
         };
-        session
-            .submit(session.pending().expect("offer").request_id, answer)
-            .unwrap();
+        // CR 118.3, 119.4: more life than there is can't be paid, so nobody is asked.
+        assert_eq!(session.pending().is_some(), life <= 20);
+        if let Some(offer) = session.pending() {
+            session.submit(offer.request_id, answer).unwrap();
+        }
         let Status::Done { state, .. } = session.status() else {
             panic!("target choice must wait for placement")
         };
@@ -1430,9 +1432,11 @@ fn req_event_002_resolution_life_offer_uses_event_amount() {
         } else {
             ChoiceResponse::DeclineOptionalPayment
         };
-        session
-            .submit(session.pending().unwrap().request_id, answer)
-            .unwrap();
+        // CR 118.3, 119.4: more life than there is can't be paid, so nobody is asked.
+        assert_eq!(session.pending().is_some(), amount <= 20);
+        if let Some(offer) = session.pending() {
+            session.submit(offer.request_id, answer).unwrap();
+        }
         let Status::Done { state, .. } = session.status() else {
             panic!("offer still pending")
         };

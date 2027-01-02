@@ -210,6 +210,31 @@ fn has_move(i: &Instruction, test: fn(&ObjectSelectorAST) -> bool) -> bool {
     }
 }
 
+/// Whether an event's subject is what the source is attached to, alone or with what is said about
+/// it ("enchanted Gate").
+fn is_host(subject: &EventSubject) -> bool {
+    fn names(p: &PredicateAST) -> bool {
+        match p {
+            PredicateAST::And(all) => all.iter().any(names),
+            PredicateAST::SameAs { reference } => matches!(
+                reference,
+                ReferenceAST::Enchanted | ReferenceAST::AttachedTo
+            ),
+            _ => false,
+        }
+    }
+    match subject {
+        EventSubject::Object(ObjectSelectorAST::Ref(reference)) => matches!(
+            reference,
+            ReferenceAST::Enchanted | ReferenceAST::AttachedTo
+        ),
+        EventSubject::Object(ObjectSelectorAST::Filter(filter)) => {
+            filter.predicate.as_deref().is_some_and(names)
+        }
+        _ => false,
+    }
+}
+
 /// Whether `objects` is the source of the ability, by reference or by a filter for it.
 fn names_source(objects: &ObjectSelectorAST) -> bool {
     fn same(p: &PredicateAST) -> bool {
@@ -502,12 +527,7 @@ impl World {
                 let host_left = matches!(
                     t.snapshot.as_ref().map(|a| &a.trigger),
                     Some(Trigger::Event(m))
-                        if matches!(
-                            m.subject,
-                            Some(EventSubject::Object(ObjectSelectorAST::Ref(
-                                ReferenceAST::Enchanted | ReferenceAST::AttachedTo
-                            )))
-                        ) && matches!(
+                        if m.subject.as_ref().is_some_and(is_host) && matches!(
                             look_back_kind(m),
                             Some(LookBackKind::LeavesBattlefield | LookBackKind::Sacrificed)
                         )

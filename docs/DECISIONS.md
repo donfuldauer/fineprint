@@ -20860,6 +20860,66 @@ at the end of the last filter row.
 outlines, and lists in which a player's row was the only one without a picture.
 **Alternatives:** Smaller words in the same buttons (harder to read on a laptop).
 
+## Conditions that are read from the printed line
+
+**Decision:** When a trigger on a colored mana symbol asks about its source ("if this spell ..."), the
+intervening condition reads the source as it last existed.
+**Decision:** A definition that leaves out a word which changes the outcome ("each other", "except
+tokens", a zone, "you control") is wrong, not incomplete. The reader rejects the line instead.
+**Rationale:** A gameplay audit compared every ability used in 199 computer matches with the
+printed text. Wrongly read lines are worse than unread ones, which carry a warning.
+**Alternatives:** Keeping the closest reading and trusting a second look at each card.
+
+## Questions without an answer aren't asked
+
+**Decision:** An optional payment during resolution is only asked for when its parts besides mana can
+be paid. Mana never counts, since the player may still make some.
+**Decision:** If the payment depends on which cards are in a hand that isn't empty, it is asked
+anyway. Skipping it would tell everybody what the hand lacks (REQ-CORE-004).
+**Decision:** The question whether to exchange a card in hand at the start of the match has a maximum
+of 0 for a player without such a card. Hosts answer it themselves; the other players learn nothing.
+**Decision:** Cards are not put in order just before the library they go to is shuffled.
+**Rationale:** In the audit's matches these were the most frequent panels with only one answer.
+**Alternatives:** Hosts that find out by themselves what can be paid (each would repeat the rules).
+
+## Questions say what they are about
+
+**Decision:** The mana that a source makes during a payment is chosen by its name, like outside of one
+(CR-410). Replays that answered with a number are not accepted any more.
+**Decision:** Manifesting dread is a selection of cards, not a numbered option.
+**Decision:** "You may" questions describe their first two actions in words made from the definition.
+**Rationale:** An index or an empty text can't be shown to a person.
+**Alternatives:** Descriptions written by each host.
+
+## Lumen — questions with a single answer answer themselves
+
+**Decision:** Both clients answer without a panel: a question for a card that nobody can have, one mode
+without an extra cost, one player, the parts of one sentence about how a card enters, and the cost
+panel when the way to cast the spell is already settled. A trigger takes its only possible
+target by itself; a spell still shows it, because it can be taken back.
+**Decision:** The cost panel offers the regular cost only for a cast that was started for it.
+**Rationale:** "Regular cost" in a cast that was started for another cost cancelled the whole cast.
+**Alternatives:** Answering them in the engine. Some hosts want to show every step.
+
+## Lumen — subtypes in the words of the cards
+
+**Decision:** The engine names some creature types differently from the cards. At the start of a match
+both clients compare the printed subtypes of a few loaded cards with their definitions. Where exactly
+one word differs, type lines, lists and notes use the printed word from then on.
+**Decision:** A type that the engine only numbers, and that no loaded card has, isn't offered in a list.
+**Rationale:** Cards on the table had numbered types in their type line, and a player who had to
+name a creature type could not find the one in their deck.
+**Alternatives:** A table of printed words in the repository (R5), or new names in the database (every
+definition hash and saved replay would change).
+
+## Lumen — panels leave out what has no part in the choice
+
+**Decision:** A part of a spell that takes no target this time has no heading, and a cost panel with one
+way to pay doesn't list it. Chapters, priced modes and the engine's own mode words are told in words.
+**Decision:** The Godot client notes what was chosen for a permanent, as the web client already did.
+**Rationale:** Found by reading every panel of matches with decks that had not been played before.
+**Alternatives:** None considered.
+
 ## Older card databases keep opening, and small updates renew them
 
 **Decision:** An older database is checked by its digest, its root and the evidence of its cards. What its

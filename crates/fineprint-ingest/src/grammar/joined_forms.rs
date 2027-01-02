@@ -174,6 +174,8 @@ pub(super) fn same_words(text: &str) -> String {
             && let Some((object, group)) = rest.split_once(middle)
             && !object.contains(['.', ','])
             && !head.ends_with("may ")
+            // CR 107.3i. A later sentence with the same X keeps the definition.
+            && !group.split([' ', ',', '.']).any(|word| word == "x")
         {
             let end = group
                 .find(". ")

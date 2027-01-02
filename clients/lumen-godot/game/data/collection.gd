@@ -195,6 +195,14 @@ func gaps_of(decks: Array[Dictionary]) -> Dictionary:
 		for id: String in deck.get("commandZone", []): ids[id] = true
 	return await card_gaps(PackedStringArray(ids.keys()))
 
+## await. Learns what the cards call the subtypes that the engine knows by other names.
+func learn_kinds() -> void:
+	if pack.kinds or host == null: return
+	var samples := pack.kind_samples()
+	if samples.is_empty(): return
+	var reply: LumenReply = await host.wait(host.card_kinds(samples))
+	if reply.ok(): pack.kinds.assign(reply.value)
+
 ## await. Legality and status of every card. Empty when the engine can't tell.
 func card_table() -> Dictionary:
 	if _table.is_empty() and host != null:

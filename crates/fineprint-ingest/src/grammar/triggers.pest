@@ -105,6 +105,7 @@ step = { "upkeep" | "draw step" | "end step" | "combat" | "first main phase" | "
 intervening = { "if " ~ (thrifty_test | activation_condition | entry_alternative | combat_record | event_object_test | event_turn_test | event_player_test | tribute_test | spent_test | power_total_test | grave_intervening | previous_type | caster_test | condition) ~ ", " }
 combat_record = { "~ " ~ ("attacked or blocked" | "attacked" | "blocked" | "didn't attack or block" | "didn't attack" | "didn't block") ~ " this " ~ ("turn" | "combat") }
 event_object_test = { (("it's " | "it is ") ~ ("not a token" | "on the battlefield" | "not suspected" | permanent_state))
+    | "it isn't a token" | "it wasn't a token"
     | ("it " ~ &"has " ~ source_counter)
     | (("it" | "that creature") ~ " entered this turn")
     | ((("it was cast" ~ !" using teamwork") | "it wasn't cast" | "it was not cast") ~ cast_source?) }

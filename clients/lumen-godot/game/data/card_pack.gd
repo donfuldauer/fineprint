@@ -30,6 +30,8 @@ var _saved := {}
 var _read_only := false
 ## Card id to the fields of the file: name, description, cost, types, art, signature, ...
 var cards := {}
+## Printed words of subtypes that the engine knows by other names. Learned from the engine and these cards.
+var kinds: Dictionary[String, String] = {}
 
 static var _slug := RegEx.create_from_string("[^a-z0-9_]")
 ## The part of a sentence that says which mana is added.
@@ -175,7 +177,7 @@ func face_of(card: Dictionary, loadout: UiTypes.Loadout = null) -> CardFace:
 	if face.cost == "" and now.manaCost: face.cost = now.manaCost
 	face.colors = _colors(now.colors)
 	if types: face.types = types
-	if types: face.type_line = _type_line(face.type_line, types, subtypes)
+	if types: face.type_line = _type_line(face.type_line, types, PackedStringArray(Array(subtypes).map(kind)))
 	face.has_stats = now.power != null and now.toughness != null
 	face.power = _number(now.power)
 	face.toughness = _number(now.toughness)
@@ -190,6 +192,25 @@ func face_of(card: Dictionary, loadout: UiTypes.Loadout = null) -> CardFace:
 		if made or face.text: face.land_colors = made
 	else: face.land_colors = PackedStringArray()
 	return face
+
+## A subtype in the words of the cards.
+func kind(name: String) -> String: return kinds.get(name, name)
+
+## A few cards that together show every printed subtype, those with the fewest first: the subtypes of
+## the front by card id.
+func kind_samples() -> Dictionary:
+	var all: Array[Array] = []
+	for id: String in cards:
+		var line := _text(meta(id).get("typeLine"), 256).get_slice(" // ", 0)
+		if "—" in line: all.append([id, line.get_slice("—", 1).split(" ", false)])
+	all.sort_custom(func(a: Array, b: Array) -> bool: return a[1].size() < b[1].size() or (a[1].size() == b[1].size() and a[0] < b[0]))
+	var out := {}
+	var seen := {}
+	for entry in all:
+		if Array(entry[1]).all(func(k: String) -> bool: return k in seen): continue
+		for k: String in entry[1]: seen[k] = true
+		out[entry[0]] = Array(entry[1])
+	return out
 
 ## The present types and subtypes. The engine doesn't report supertypes, so the printed ones stay.
 static func _type_line(printed_line: String, types: PackedStringArray, subtypes: PackedStringArray) -> String:

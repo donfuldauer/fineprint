@@ -125,7 +125,7 @@ impl OutputLaw {
     }
 }
 
-fn letter(mana: ManaType) -> char {
+pub(super) fn letter(mana: ManaType) -> char {
     match mana {
         ManaType::White => 'W',
         ManaType::Blue => 'U',

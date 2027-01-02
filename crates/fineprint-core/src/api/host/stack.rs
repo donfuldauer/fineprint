@@ -276,91 +276,10 @@ impl CopyState for World {
         })
     }
     fn target_slots(&self, id: ObjectId, p: PlayerId) -> Vec<TargetSlotSpec> {
-        let Some(entry) = self.copy_entry(id) else {
-            return vec![];
-        };
-        let source = entry.source.unwrap_or(id);
-        let mut ctx = super::environment::context(p, source);
-        ctx.x = self
-            .copy_proposal(id)
-            .and_then(|a| a.costs.x)
-            .and_then(|x| i64::try_from(x).ok());
-        if let EntryKind::Triggered(t) = &entry.kind {
-            super::triggers::bind_fields(&mut ctx, &t.bindings);
-        }
-        let spell = matches!(entry.kind, EntryKind::Spell(_));
-        self.copy_slots(id)
-            .iter()
-            .map(|s| {
-                let candidates: Vec<_> = self
-                    .script_candidates(&ctx, s, &entry.instructions, spell)
-                    .into_iter()
-                    .filter(|t| *t != ChoiceTarget::Object(id))
-                    .collect();
-                let groups = if s.previous.is_some()
-                    || s.per_seat()
-                    || s.single_graveyard == Some(true)
-                    || s.group.is_some()
-                {
-                    let mut pool = candidates.clone();
-                    pool.extend(
-                        entry
-                            .targets
-                            .iter()
-                            .filter(|t| t.slot == s.slot)
-                            .map(|t| t.target),
-                    );
-                    if s.per_seat() {
-                        self.controller_groups(
-                            &pool,
-                            self.play
-                                .target_controllers
-                                .get(&id)
-                                .or_else(|| self.storm_snapshot(id).map(|v| &v.target_controllers)),
-                        )
-                    } else {
-                        self.target_partitions(s, &pool)
-                    }
-                } else {
-                    vec![]
-                };
-                let (mut min, mut max) = self.slot_bounds(&ctx, s);
-                if matches!(
-                    &s.x_bound,
-                    Some(fineprint_dsl::ability::XBound::UpToValue(_))
-                ) {
-                    // CR 707.2. The number of targets was settled with the original.
-                    let chosen = entry.targets.iter().filter(|t| t.slot == s.slot).count();
-                    max = max.max(u32::try_from(chosen).unwrap_or(u32::MAX));
-                } else if matches!(
-                    &s.x_bound,
-                    Some(fineprint_dsl::ability::XBound::ExactValue(_))
-                ) {
-                    let chosen = entry.targets.iter().filter(|t| t.slot == s.slot).count();
-                    max = u32::try_from(chosen).unwrap_or(u32::MAX);
-                    min = max;
-                }
-                TargetSlotSpec {
-                    distinct_groups: s.distinct_groups(),
-                    constraint: self.slot_constraint(
-                        s,
-                        candidates.iter().copied().chain(
-                            entry
-                                .targets
-                                .iter()
-                                .filter(|t| t.slot == s.slot)
-                                .map(|t| t.target),
-                        ),
-                        ctx.x,
-                    ),
-                    previous: s.previous,
-                    groups,
-                    min: min.into(),
-                    max: max.into(),
-                    candidates,
-                }
-            })
-            .collect()
+        self.slots_to_target(id, p, false)
+    }
+    fn copy_target_slots(&self, id: ObjectId, p: PlayerId) -> Vec<TargetSlotSpec> {
+        self.slots_to_target(id, p, true)
     }
     fn put_copy_on_stack(
         &mut self,
@@ -463,6 +382,102 @@ impl CopyState for World {
                 self.play.error = Some(err);
             }
         }
+    }
+}
+
+impl World {
+    /// The target slots of the object `id` on the stack, or with `copy` those of a copy of it,
+    /// for which `id` is another object (CR 115.5, 707.10c).
+    fn slots_to_target(&self, id: ObjectId, p: PlayerId, copy: bool) -> Vec<TargetSlotSpec> {
+        let Some(entry) = self.copy_entry(id) else {
+            return vec![];
+        };
+        let source = entry.source.unwrap_or(id);
+        let mut ctx = super::environment::context(p, source);
+        ctx.x = self
+            .copy_proposal(id)
+            .and_then(|a| a.costs.x)
+            .and_then(|x| i64::try_from(x).ok());
+        if let EntryKind::Triggered(t) = &entry.kind {
+            super::triggers::bind_fields(&mut ctx, &t.bindings);
+        }
+        if copy {
+            ctx.bindings
+                .insert(super::resolve::FOR_A_COPY.into(), vec![]);
+        }
+        let spell = matches!(entry.kind, EntryKind::Spell(_));
+        self.copy_slots(id)
+            .iter()
+            .map(|s| {
+                let candidates: Vec<_> = self
+                    .script_candidates(&ctx, s, &entry.instructions, spell)
+                    .into_iter()
+                    .filter(|t| copy || *t != ChoiceTarget::Object(id))
+                    .collect();
+                let groups = if s.previous.is_some()
+                    || s.per_seat()
+                    || s.single_graveyard == Some(true)
+                    || s.group.is_some()
+                {
+                    let mut pool = candidates.clone();
+                    pool.extend(
+                        entry
+                            .targets
+                            .iter()
+                            .filter(|t| t.slot == s.slot)
+                            .map(|t| t.target),
+                    );
+                    if s.per_seat() {
+                        self.controller_groups(
+                            &pool,
+                            self.play
+                                .target_controllers
+                                .get(&id)
+                                .or_else(|| self.storm_snapshot(id).map(|v| &v.target_controllers)),
+                        )
+                    } else {
+                        self.target_partitions(s, &pool)
+                    }
+                } else {
+                    vec![]
+                };
+                let (mut min, mut max) = self.slot_bounds(&ctx, s);
+                if matches!(
+                    &s.x_bound,
+                    Some(fineprint_dsl::ability::XBound::UpToValue(_))
+                ) {
+                    // CR 707.2. The number of targets was settled with the original.
+                    let chosen = entry.targets.iter().filter(|t| t.slot == s.slot).count();
+                    max = max.max(u32::try_from(chosen).unwrap_or(u32::MAX));
+                } else if matches!(
+                    &s.x_bound,
+                    Some(fineprint_dsl::ability::XBound::ExactValue(_))
+                ) {
+                    let chosen = entry.targets.iter().filter(|t| t.slot == s.slot).count();
+                    max = u32::try_from(chosen).unwrap_or(u32::MAX);
+                    min = max;
+                }
+                TargetSlotSpec {
+                    distinct_groups: s.distinct_groups(),
+                    constraint: self.slot_constraint(
+                        s,
+                        candidates.iter().copied().chain(
+                            entry
+                                .targets
+                                .iter()
+                                .filter(|t| t.slot == s.slot)
+                                .map(|t| t.target),
+                        ),
+                        ctx.x,
+                    ),
+                    previous: s.previous,
+                    groups,
+                    min: min.into(),
+                    max: max.into(),
+                    candidates,
+                }
+            })
+            .collect()
     }
 }
 /// The exceptions of a copied spell (CR 707.9). Its colors come from its mana cost, so an effect

@@ -277,6 +277,15 @@ impl LumenHost {
         self.send(Ok(Request::Gaps(ids)))
     }
 
+    /// The printed words of subtypes that the engine knows by other names, by the engine's name. Takes
+    /// the printed subtypes of some cards by card id.
+    #[func]
+    fn card_kinds(&mut self, printed: AnyDictionary) -> i64 {
+        let printed = from_godot(&printed.to_variant())
+            .and_then(|p| serde_json::from_value(p).map_err(|e| e.to_string()));
+        self.send(printed.map(Request::Kinds))
+    }
+
     /// `{ formats, cards }` of the whole database. A card has one letter per format, `L` legal, `B`
     /// banned, `R` restricted or `N` not legal, and then `F`, `P` or `U`: fully, partly or not read.
     #[func]

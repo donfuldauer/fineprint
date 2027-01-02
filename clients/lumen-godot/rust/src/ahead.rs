@@ -111,6 +111,7 @@ impl<H: Host> Ahead<H> {
                 | Request::Pending
                 | Request::Work(_)
                 | Request::Gaps(_)
+                | Request::Kinds(_)
                 | Request::Catalog
                 | Request::Legal(_)
                 | Request::Preferences(_)
