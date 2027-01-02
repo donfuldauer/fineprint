@@ -39,7 +39,15 @@ public sealed record ImportOptions(
 /// <summary>Progress of a database import: bytes in VERIFY, cards in the other steps. The report and
 /// the receipt come with DONE.</summary>
 public sealed record ImportStep(string Step, ulong Done, ulong Total, string[] Steps,
-    RegistrationReport? Report, string? Receipt) : WireRecord;
+    RegistrationReport? Report, string? Receipt, UpdateSummary? Update = null, SetAsideCard[]? SetAside = null) : WireRecord;
+
+/// <summary>What a card update changed: definitions replaced, cards added, definitions the database had
+/// already, and cards that keep a definition unknown to the update.</summary>
+public sealed record UpdateSummary(ulong Replaced, ulong Added, ulong Current, ulong Kept) : WireRecord;
+
+/// <summary>A card that this engine can't use as it is in the file. It is registered by name, unsupported
+/// and without abilities.</summary>
+public sealed record SetAsideCard(string CardDefId, string Reason) : WireRecord;
 
 /// <summary>Support evidence and limitations for a definition.</summary>
 public sealed record SupportEntry(string CardDefId, string Status, string[] KnownGaps, JsonElement[] Residue,

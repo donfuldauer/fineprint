@@ -701,6 +701,25 @@ function slices(host, first) {
 }
 const names = (seen) => [...new Set(seen.map((s) => s.step))];
 
+test("REQ-ING-017: a card update changes an older database once, and its receipt goes on", () => {
+  const extra = (name) => new Uint8Array(readFileSync(new URL("data/" + name, import.meta.url)));
+  const host = new MatchHost(), old = extra("earlier.fpdb"), update = extra("lumen.fpup");
+  const { receipt } = slices(host, host.begin(old, null)).at(-1);
+  const first = host.begin(old, receipt, update);
+  expect(first.update).toEqual({ replaced: 1, added: 0, current: 0, kept: 0 });
+  const done = slices(host, first).at(-1);
+  const cards = (h) => JSON.stringify(h.engine.getCardSupportReport().concat(Object.keys(pack.cards).map((id) => h.engine.getCardDefinition(id))));
+  const newest = new MatchHost();
+  newest.load(database);
+  expect(cards(host)).toBe(cards(newest));
+  expect(done.aside).toBe(0);
+  expect(slices(host, host.begin(first.database, done.receipt)).some((s) => s.step === "CHECK")).toBe(false);
+  const again = host.begin(first.database, done.receipt, update);
+  expect(again.update).toEqual({ replaced: 0, added: 0, current: 1, kept: 0 });
+  expect(again.database).toBeUndefined();
+  expect(() => host.begin(old, null, database)).toThrow();
+});
+
 test("REQ-API-002: an import goes through its steps in slices, and a receipt shortens the next one", () => {
   const host = new MatchHost();
   const seen = slices(host, host.begin(database, null)), done = seen.at(-1);

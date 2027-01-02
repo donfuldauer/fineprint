@@ -14,6 +14,8 @@ signal settings_changed(settings: UiTypes.Settings)
 signal previewed(what: Dictionary)
 ## User-supplied unsigned database and deck list. Answer with `import_finished`.
 signal import_requested(database: String, decks: String)
+## A card update for the imported cards. The same answer.
+signal update_requested(path: String)
 signal import_cancelled
 ## The player left the deck builder, with or without saving.
 signal builder_left
@@ -70,6 +72,8 @@ var filter := Filter.new()
 var importing: UiTypes.ImportProgress
 var import_problem := ""
 var import_note := ""
+## What the last card update did.
+var import_news := ""
 
 var _page: MenuPage
 var _shape := ""
@@ -128,13 +132,16 @@ func show_import(progress: UiTypes.ImportProgress) -> void:
 	importing = progress
 	import_problem = ""
 	import_note = ""
+	import_news = ""
 	_page_import()
 
-## The import is over, or was cancelled. `problem` is why it failed, `note` what else the player should know.
-func import_finished(problem := "", note := "") -> void:
+## The import is over, or was cancelled. `problem` is why it failed, `note` what else the player should
+## know, and `news` what it did.
+func import_finished(problem := "", note := "", news := "") -> void:
 	importing = null
 	import_problem = problem
 	import_note = note
+	import_news = news
 	_page_import()
 
 func _page_import() -> void: if _page and _page.has_method(&"show_import"): _page.call(&"show_import")

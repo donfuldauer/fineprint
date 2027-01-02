@@ -141,6 +141,8 @@ export interface MenuState {
   cards: CardFace[];
   /** Where the collection came from, for example "Showcase set". */
   collection: string;
+  /** How many imported cards wait for a card update. Null for the showcase set, which takes none. */
+  aside?: number | null;
   loadout: Loadout;
   settings: Settings;
   /** True when a paused match can be resumed. */
@@ -156,6 +158,8 @@ export interface MenuHandlers {
   preview(what: { battlefield?: BattlefieldId; companion?: CompanionId | null; card?: CardFace | null; sleeve?: SleeveId; screen: MenuScreen }): void;
   /** User-supplied unsigned database and deck list. Menus.importing() tells how it goes. */
   importCollection(db: File, decks: File): void;
+  /** A card update for the imported cards. Goes the same way. */
+  updateCollection(update: File): void;
   cancelImport(): void;
   /** The deck builder was closed, with or without saving. */
   leaveBuilder?(): void;
@@ -173,7 +177,7 @@ export interface Menus {
   /** The deck builder is open and may hold unsaved work. */
   readonly building: boolean;
   /** Progress of an import, or null when none runs, and what the player should know about the last one. Never rebuilds the page. */
-  importing(progress: ImportProgress | null, notice: string): void;
+  importing(progress: ImportProgress | null, notice: string, good?: boolean): void;
   error(message: string): void;
   /** Says that the engine is still at work on a new match. */
   busy(on: boolean): void;

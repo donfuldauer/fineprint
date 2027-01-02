@@ -15,8 +15,10 @@ func test() -> void:
 	await _draft_first()
 	await _unread()
 	await _restart()
+	await _update()
 	await _skip()
 	await _damage()
+	await _whole()
 	await _no_room()
 
 func database() -> String: return ProjectSettings.globalize_path(Collection.DATABASE)
@@ -132,6 +134,36 @@ func _restart() -> void:
 	check(not game.collection.showcase and game.collection.label == "Lumen" and game.collection.formats.size() > 3, "the cards are there again after a restart")
 	check("CHECK" not in game.collection._steps and "TRY" not in game.collection._steps and game.collection.receipt == receipt, "and were not checked again")
 
+## REQ-ING-017. A card update renews the cards, and their saved decks stay, also at the next start.
+func _update() -> void:
+	game.restore()
+	game.menus.go("settings")
+	check(not shown("Update"), "the showcase set takes no update")
+	await game.import(extra("earlier.fpdb"), decks())
+	check(shown("Update") and not shown("Aside"), "imported cards do")
+	var pack := game.collection.pack
+	var deck := UiTypes.DeckListing.new()
+	deck.name = "Kept deck"
+	deck.key = "kept"
+	deck.local = true
+	deck.deck = pack.decks[0].deck
+	check(pack.store_deck("core-duel", null, deck) == "", "a deck is saved")
+	await game.update_cards(decks())
+	check(shown("Problem") and "not a card update" in (part("Problem") as Label).text and not game.collection.showcase, "another file is refused: " + (part("Problem") as Label).text)
+	await game.update_cards(extra("lumen.fpup"))
+	check(shown("News") and (part("News") as Label).text == "1 card updated." and not shown("Problem"), "the settings say what the update did")
+	check(game.collection.label == "Earlier" and CardStore.read().get("database") != FileAccess.get_file_as_bytes(extra("earlier.fpdb")), "the updated database is kept")
+	check("Kept deck" in saved(), "with the saved decks")
+	await close_game()
+	await open_game()
+	check(not game.collection.showcase and "Kept deck" in saved(), "and they are there after a restart")
+	game.menus.go("settings")
+	await game.update_cards(extra("lumen.fpup"))
+	check(shown("Problem") and "already have this update" in (part("Problem") as Label).text, "a second time nothing happens")
+
+func extra(name: String) -> String: return ProjectSettings.globalize_path("res://").path_join("../lumen/tests/data").path_join(name)
+func saved() -> String: return "\n".join(game.collection.pack.saved_decks().map(func(row: Array) -> String: return row[1].name))
+
 ## REQ-NFR-003. Starting without the remembered cards keeps them for the next time.
 func _skip() -> void:
 	await close_game()
@@ -166,6 +198,19 @@ func _damage() -> void:
 		await open_game()
 		check(game.collection.showcase and not CardStore.exists(), "%s: the showcase set opens" % what)
 		check((game.menus.get_node("%Error") as Control).visible and "Import the files again" in (game.menus.get_node("%Message") as Label).text, "and the player is told")
+
+## REQ-ING-014. Cards that are whole but don't open may open another time.
+func _whole() -> void:
+	await game.import(database(), decks())
+	await close_game()
+	var index: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(CardStore.folder().path_join(CardStore.INDEX)))
+	index.decks = CardStore._hash("{}".to_utf8_buffer())
+	_write(CardStore.folder().path_join(index.decks + ".json"), "{}".to_utf8_buffer())
+	_write(CardStore.folder().path_join(CardStore.INDEX), JSON.stringify(index).to_utf8_buffer())
+	await open_game()
+	check(game.collection.showcase and CardStore.exists(), "cards that are whole stay on the device")
+	check("still on this device" in (game.menus.get_node("%Message") as Label).text, "and the player is told")
+	game.restore()
 
 ## REQ-API-002. Cards that can't be kept are used all the same.
 func _no_room() -> void:

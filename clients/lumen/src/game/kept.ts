@@ -14,6 +14,8 @@ export interface Kept {
   decks: string;
   /** The engine's receipt for this database. It never comes from a picked file. */
   receipt: string | null;
+  /** Names the saved decks when the cards were updated since. */
+  home?: string;
 }
 
 function open(): Promise<IDBDatabase> {
@@ -58,9 +60,16 @@ export async function recall(): Promise<Kept | null> {
   }
   const found = await run<unknown>(db, "readonly", (store) => store.get(KEY));
   if (found === undefined) return null;
-  const { label, database, decks, receipt } = (found ?? {}) as Partial<Kept>;
+  const { label, database, decks, receipt, home } = (found ?? {}) as Partial<Kept>;
   if (typeof label !== "string" || !(database instanceof Uint8Array) || typeof decks !== "string") throw new Error("The stored cards are damaged.");
-  return { label, database, decks, receipt: typeof receipt === "string" ? receipt : null };
+  return { label, database, decks, receipt: typeof receipt === "string" ? receipt : null, ...(typeof home === "string" ? { home } : {}) };
+}
+/** Whether these are the bytes that the database was made of. True where the browser can't tell. */
+export async function intact(database: Uint8Array): Promise<boolean> {
+  if (!crypto.subtle) return true;
+  const [digest, start] = [database.subarray(5, 37), 41];
+  const found = new Uint8Array(await crypto.subtle.digest("SHA-256", database.subarray(start) as Uint8Array<ArrayBuffer>));
+  return digest.length === found.length && found.every((b, i) => b === digest[i]);
 }
 /** Replaces the stored collection. When this fails the earlier one stays. */
 export async function remember(kept: Kept): Promise<void> {

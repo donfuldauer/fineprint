@@ -59,6 +59,7 @@ jobs:
           path: |
             clients/lumen/dist
             clients/lumen/public/data
+            clients/lumen/tests/data
             bindings/wasm-js/dist
           if-no-files-found: error
 

@@ -112,13 +112,16 @@ export class MatchHost implements HostApi {
   }
 
   // REQ-API-002. The new cards go into an engine of their own, so the current ones stay usable.
-  begin(database: Uint8Array, receipt: string | null): LoadStep {
+  begin(database: Uint8Array, receipt: string | null, update?: Uint8Array): LoadStep {
     this.drop();
     const engine = new RulesEngine();
     try {
-      const at = engine.beginCardDatabase(database, { receipt, omitAccepted: true });
+      let at = engine.beginCardDatabase(database, { receipt, omitAccepted: true });
+      const changes = update && (at = engine.updateCardDatabase(update)).update;
       this.filling = { engine, at, budget: 1 };
-      return this.progress(at);
+      if (!changes) return this.progress(at);
+      const news = changes.replaced + changes.added > 0;
+      return { ...this.progress(at), update: changes, ...(news ? { database: engine.pendingCardDatabase() } : {}) };
     } catch (error) {
       engine.free();
       throw error;
@@ -147,7 +150,7 @@ export class MatchHost implements HostApi {
       this.engine?.free();
       this.engine = job.engine;
       this.filling = undefined;
-      return { ...this.progress(job.at), formats, receipt: job.at.receipt };
+      return { ...this.progress(job.at), formats, receipt: job.at.receipt, aside: job.at.setAside?.length ?? 0 };
     } catch (error) {
       this.drop();
       throw error;

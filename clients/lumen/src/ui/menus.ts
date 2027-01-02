@@ -9,7 +9,7 @@ import { attrs, button, colorName, divider, el, hue, iconButton, picture, player
 import { icon, type IconName } from "./icons";
 import { buildDeck, catalogOf, confirmAction, type Opening } from "./deckBuilder";
 import { deckFront, deckPage } from "./deckPage";
-import { HELD, progressBar } from "./progress";
+import { asideText, HELD, progressBar } from "./progress";
 import { gapLines, unreadNote } from "./reasons";
 import { showDetail } from "./sheets";
 import { medallion, placePicture, sleevePicture } from "./vistas";
@@ -28,7 +28,7 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
   let state!: MenuState, screen: MenuScreen = "home", page: Page | null = null, shape = "";
   // Choices on the play screen survive a visit to another screen.
   let setup: { format: string; seats: SeatSetup[]; seed: bigint; field: BattlefieldId | "auto" } | null = null;
-  let running: ImportProgress | null = null, notice = "";
+  let running: ImportProgress | null = null, notice = "", good = false;
   const filter = { colors: new Set<string>(), type: "", rarity: "" as Rarity | "", text: "" };
 
   const saveLoadout = (change: Partial<Loadout>) => { state = { ...state, loadout: { ...state.loadout, ...change } }; on.loadout(state.loadout); };
@@ -39,7 +39,7 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
     render(next);
   }
   /** What a page is built from. While this stays the same a page only syncs. */
-  const outline = (s: MenuState) => JSON.stringify([s.collection, s.resumable, s.cards.map((c) => c.id), s.decks.map((d) => d.name), s.formats.map((f) => f.id)]);
+  const outline = (s: MenuState) => JSON.stringify([s.collection, s.aside == null, s.resumable, s.cards.map((c) => c.id), s.decks.map((d) => d.name), s.formats.map((f) => f.id)]);
 
   function render(next: MenuScreen) {
     page?.dispose?.();
@@ -484,6 +484,13 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
       return { input, node: el("label", "file", icon("upload"), el("span", "text", el("b", "", label), name), input) };
     };
     const db = file("Card database", "A .fpdb file", ".fpdb"), list = file("Deck list", "A .json file", ".json,application/json");
+    const update = state.aside == null ? null : file("Card update", "A .fpup file", ".fpup");
+    update?.input.addEventListener("change", () => {
+      const [picked] = update.input.files ?? [];
+      // The same file can be picked again.
+      update.input.value = "";
+      if (picked) on.updateCollection(picked);
+    });
     const bring = button("lx-button", () => {
       const [a, b] = [db.input.files?.[0], list.input.files?.[0]];
       if (a && b) on.importCollection(a, b);
@@ -500,11 +507,12 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
     /** Follows the import. Only a new step is announced, and focus moves only when its button goes away. */
     function importing() {
       const p = running, focus = document.activeElement;
-      const lost = p ? focus === bring || db.node.contains(focus) || list.node.contains(focus) : focus === cancel;
-      for (const node of [db.node, list.node, bring]) node.hidden = !!p;
+      const lost = p ? focus === bring || db.node.contains(focus) || list.node.contains(focus) || !!update?.node.contains(focus) : focus === cancel;
+      for (const node of [db.node, list.node, bring, update?.node]) if (node) node.hidden = !!p;
       panel.hidden = cancel.hidden = !p;
       restore.disabled = !!p;
       if (problem.textContent !== notice) problem.textContent = notice;
+      problem.className = good ? "alert good" : "alert";
       if (p) {
         const at = p.held ? p.steps.length : p.current;
         if (drawn !== p.steps.join("\n")) {
@@ -522,11 +530,13 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
         const text = p.held ? HELD[p.held] : `Step ${at + 1} of ${p.steps.length}: ${p.steps[at]}`;
         if (said.textContent !== text) said.textContent = text;
       } else said.textContent = "";
-      if (lost) (p ? cancel : bring.disabled ? db.input : bring).focus({ preventScroll: true });
+      if (lost) (p ? cancel : bring.disabled ? update?.input ?? db.input : bring).focus({ preventScroll: true });
     }
     importing();
+    const waiting = el("p", "alert"), sync = ({ aside }: MenuState) => { waiting.textContent = aside ? asideText(aside) : ""; };
+    sync(state);
     return {
-      importing,
+      importing, sync,
       node: shell("settings", "Settings", null, [el("div", "columns",
         el("section", "card lx-glass", el("h2", "", "Sound"), volume("master", "Everything"), volume("music", "Music"), volume("effects", "Effects"), volume("ambience", "Ambience")),
         el("section", "card lx-glass", el("h2", "", "Picture"),
@@ -542,6 +552,7 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
           toggle("Stop on my own spells", s.stopOwnSpell, (v) => saveSettings({ stopOwnSpell: v }), "Lets you answer your own spell or ability"),
           toggle("Stop at end step", s.stopEndStep, (v) => saveSettings({ stopEndStep: v }), "A last chance to act in every turn")),
         el("section", "card lx-glass", el("h2", "", "Collection"), el("p", "lx-hint", "In use: " + state.collection),
+          waiting, update?.node ?? null,
           el("p", "lx-hint", "Import a card database that you built yourself. It stays on this device, is remembered for the next start and is not signed, so use only files you trust."),
           db.node, list.node, panel, el("div", "row", bring, cancel, restore), el("p", "lx-hint", "Going back to the showcase set also forgets the cards you imported."), problem, said))]),
     };
@@ -601,9 +612,10 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
     get visible() { return !host.hidden; },
     get screen() { return host.hidden ? null : screen; },
     get building() { return !!host.querySelector("dialog.lx-builder[open]"); },
-    importing(progress, text) {
+    importing(progress, text, fine = false) {
       running = progress;
       notice = text;
+      good = fine;
       page?.importing?.();
       tellBuilder();
     },

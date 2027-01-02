@@ -2,7 +2,7 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-import type { CardView, Deck } from "@fineprint/wasm";
+import type { CardView, Deck, UpdateSummary } from "@fineprint/wasm";
 import type { BattlefieldId, CardFace, CardStyle, ManaColor, Rarity } from "../contracts";
 import type { DeckListing, Loadout } from "../ui/contract";
 import { landColors, shownSide } from "./reading";
@@ -50,6 +50,13 @@ export interface Collection {
   showcase: boolean;
   /** The engine's receipt for this database, from this device alone. */
   receipt?: string | null;
+  /** Names the decks saved for these cards. Updated cards keep the one that they had. */
+  home?: string;
+  /** Cards that this version of the engine can't use without an update. */
+  aside?: number;
+  /** A card update that still has to go into the database, and then what it changed. */
+  update?: Uint8Array;
+  changes?: UpdateSummary;
 }
 
 const COLORS: ManaColor[] = ["W", "U", "B", "R", "G"];

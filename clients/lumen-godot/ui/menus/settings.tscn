@@ -330,6 +330,19 @@ custom_minimum_size = Vector2(0, 1)
 unique_name_in_owner = true
 theme_type_variation = &"Hint"
 
+[node name="Aside" type="Label" parent="Frame/Scroll/Pad/Columns/Collection/Column"]
+unique_name_in_owner = true
+theme_type_variation = &"Warn"
+autowrap_mode = 3
+visible = false
+
+[node name="Update" parent="Frame/Scroll/Pad/Columns/Collection/Column" instance=ExtResource("10_file_row")]
+unique_name_in_owner = true
+title = "Card update"
+hint = "A .fpup file"
+filters = PackedStringArray("*.fpup;Card update")
+visible = false
+
 [node name="Note" type="Label" parent="Frame/Scroll/Pad/Columns/Collection/Column"]
 theme_type_variation = &"Hint"
 text = "Import a card database that you built yourself. It stays on this device and is not signed, so use only files you trust."
@@ -407,6 +420,14 @@ theme_type_variation = &"Hint"
 text = "The cards you imported open again at the next start. The showcase set button also forgets them."
 horizontal_alignment = 1
 autowrap_mode = 3
+
+[node name="News" type="Label" parent="Frame/Scroll/Pad/Columns/Collection/Column"]
+unique_name_in_owner = true
+theme_type_variation = &"Hint"
+theme_override_colors/font_color = Color(0.561, 0.89, 0.604, 1)
+autowrap_mode = 3
+visible = false
+accessibility_live = 1
 
 [node name="Kept" type="Label" parent="Frame/Scroll/Pad/Columns/Collection/Column"]
 unique_name_in_owner = true

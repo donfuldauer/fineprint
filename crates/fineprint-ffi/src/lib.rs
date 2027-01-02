@@ -283,8 +283,8 @@ pub unsafe extern "C" fn fp_call(
     unsafe { request(engine, encoding, method, data, len, false) }
 }
 
-/// Pass raw bytes to registerCardDatabase, beginCardDatabase, deserializeState or loadReplayLog.
-/// Encoding selects the result format only.
+/// Pass raw bytes to registerCardDatabase, beginCardDatabase, updateCardDatabase,
+/// deserializeState or loadReplayLog. Encoding selects the result format only.
 ///
 /// # Safety
 /// Same pointers and lifetimes as fp_call.
@@ -300,7 +300,8 @@ pub unsafe extern "C" fn fp_import(
     unsafe { request(engine, encoding, method, data, len, true) }
 }
 
-/// Return raw bytes from serializeState or exportReplayLog.
+/// Return raw bytes from serializeState or exportReplayLog, or from cardDatabase, which takes no
+/// session: pass 0.
 ///
 /// # Safety
 /// Same engine and method requirements as fp_call.

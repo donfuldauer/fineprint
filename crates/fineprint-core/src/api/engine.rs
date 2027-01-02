@@ -1996,7 +1996,7 @@ impl RulesEngine {
             .map(|d| (d.card_def_id.clone(), d))
             .collect();
         self.evidence = db.evidence;
-        self.printings = db.manifest.sets;
+        self.printings = db.sets;
         self.database_loaded = true;
         RegistrationReport {
             accepted,

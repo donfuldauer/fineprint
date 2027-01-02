@@ -22,6 +22,10 @@ public interface IRulesEngine : IDisposable
     /// <summary>Start a database import that <see cref="ContinueCardDatabase"/> carries out in parts.
     /// Earlier cards stay registered until the step DONE.</summary>
     ImportStep BeginCardDatabase(byte[] database, ImportOptions? options = null);
+    /// <summary>Put a card update into the database of an import that hasn't begun.</summary>
+    ImportStep UpdateCardDatabase(byte[] update);
+    /// <summary>The database of an import that hasn't begun, with its update: the file to keep.</summary>
+    byte[] PendingCardDatabase();
     /// <summary>Work on up to this many cards, at least one, within the current step.</summary>
     ImportStep ContinueCardDatabase(uint budget);
     /// <summary>End an import without changing the registered cards.</summary>
@@ -156,6 +160,10 @@ public sealed class RulesEngine : IRulesEngine
             return Call<ImportStep>("configureCardDatabase", options ?? new ImportOptions());
         }
     }
+    /// <inheritdoc/>
+    public ImportStep UpdateCardDatabase(byte[] update) => Invoke<ImportStep>("updateCardDatabase", update);
+    /// <inheritdoc/>
+    public byte[] PendingCardDatabase() => Export("cardDatabase", 0);
     /// <inheritdoc/>
     public ImportStep ContinueCardDatabase(uint budget) => Call<ImportStep>("continueCardDatabase", budget);
     /// <inheritdoc/>

@@ -16,7 +16,7 @@ use fineprint_core::{
     api::{
         ApiError, CardDatabaseArtifact, GameOver, IRulesEngine, MatchConfig, MatchSessionId,
         PlayerAction, RegistrationIssue, RulesEngine, StepResult, UNSUPPORTED, Viewer,
-        artifact::{DatabaseImport, ImportStep},
+        artifact::{CardUpdate, DatabaseImport, ImportStep, UpdateSummary},
     },
     choice::{ChoiceResponse, RequestId, ShortcutUntil},
     events::{DamageTarget, GameEvent},
@@ -251,6 +251,8 @@ pub struct Engine {
 struct Import {
     database: DatabaseImport,
     omit_accepted: bool,
+    /// What an update changed in the database.
+    update: Option<UpdateSummary>,
 }
 
 #[derive(Default, Deserialize)]
@@ -261,11 +263,13 @@ struct ImportOptions {
     omit_accepted: bool,
 }
 
-/// The import's progress; a finished one also has its report and receipt.
-fn progress(database: &DatabaseImport) -> Value {
-    let mut step = json!(database.progress());
+/// The import's progress; a finished one also has its report, its receipt and the cards it set aside.
+fn progress(import: &Import) -> Value {
+    let mut step = json!(import.database.progress());
+    step["update"] = json!(import.update);
     step["report"] = Value::Null;
     step["receipt"] = Value::Null;
+    step["setAside"] = Value::Null;
     step
 }
 
@@ -325,12 +329,20 @@ impl Engine {
                 // Leave one core to the application.
                 let cores = std::thread::available_parallelism().map_or(1, usize::from);
                 database.use_threads(cores.saturating_sub(1), crew);
-                let step = progress(&database);
-                self.import = Some(Import {
+                let import = Import {
                     database,
                     omit_accepted: false,
-                });
+                    update: None,
+                };
+                let step = progress(&import);
+                self.import = Some(import);
                 Ok(step)
+            }
+            "updateCardDatabase" => {
+                let import = self.import.as_mut().ok_or("no card database import")?;
+                let update = CardUpdate::read(bytes)?;
+                import.update = Some(import.database.use_update(&update)?);
+                Ok(progress(import))
             }
             "deserializeState" => self
                 .inner
@@ -347,7 +359,7 @@ impl Engine {
         let import = self.import.as_mut().ok_or("no card database import")?;
         match import.database.advance(budget) {
             Ok(p) if p.step == ImportStep::Done => {}
-            Ok(_) => return Ok(progress(&import.database)),
+            Ok(_) => return Ok(progress(import)),
             Err(e) => {
                 self.import = None;
                 return Err(if e.card_def_id.is_empty() {
@@ -357,9 +369,15 @@ impl Engine {
                 });
             }
         }
-        let mut step = progress(&import.database);
+        let mut step = progress(import);
         let done = self.import.take().ok_or("no card database import")?;
         let (database, receipt) = done.database.finish().ok_or("unfinished import")?;
+        if let CardDatabaseArtifact::Checked(db) = &database {
+            let aside = db.set_aside().iter();
+            step["setAside"] = aside
+                .map(|(id, reason)| json!({"cardDefId": id, "reason": reason}))
+                .collect();
+        }
         let report = self.inner.register_card_database(database);
         // A database that this engine refused is checked in full the next time as well.
         step["receipt"] = json!(receipt.filter(|_| report.rejected.is_empty()));
@@ -372,8 +390,14 @@ impl Engine {
         Ok(step)
     }
 
-    /// Direct binary output for state and replay files.
+    /// Direct binary output for state and replay files. `cardDatabase` gives the database of an
+    /// import that hasn't begun, with its update; it has no session.
     pub fn export(&self, method: &str, session: u64) -> Result<Vec<u8>, String> {
+        if method == "cardDatabase" {
+            let import = self.import.as_ref().ok_or("no card database import")?;
+            let bytes = import.database.database().ok_or("the import has begun")?;
+            return Ok(bytes.to_vec());
+        }
         let id = MatchSessionId(session);
         match method {
             "serializeState" => self.inner.serialize_state(id).map_err(err),
@@ -466,7 +490,11 @@ impl Engine {
                 Ok(Value::Null)
             }
             (
-                "registerCardDatabase" | "beginCardDatabase" | "deserializeState" | "loadReplayLog",
+                "registerCardDatabase"
+                | "beginCardDatabase"
+                | "updateCardDatabase"
+                | "deserializeState"
+                | "loadReplayLog",
                 [bytes],
             ) => self.bytes(method, &decode::<Vec<u8>>(bytes.clone())?),
             ("serializeState" | "exportReplayLog", [s]) => {
@@ -513,7 +541,7 @@ impl Engine {
                     import.database.use_threads(threads, crew);
                 }
                 import.omit_accepted = options.omit_accepted;
-                Ok(progress(&import.database))
+                Ok(progress(import))
             }
             ("continueCardDatabase", [budget]) => self.import(decode(budget.clone())?),
             ("cancelCardDatabase", []) => {

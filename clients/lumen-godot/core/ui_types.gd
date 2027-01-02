@@ -134,6 +134,10 @@ class MenuState:
 	var formats: Array[FormatInfo] = []
 	var cards: Array[CardFace] = []
 	var collection := ""
+	## These are cards that the player imported, so they can take a card update.
+	var imported := false
+	## How many of them this version of the engine can't use without one.
+	var aside := 0
 	var loadout: Loadout
 	var settings: Settings
 	var resumable := false

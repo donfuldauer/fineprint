@@ -170,8 +170,7 @@ test("REQ-FMT-001: findings name their card, and an unfinished deck is saved but
   const builder = await open(page);
   // A fifth copy breaks a rule, and the finding opens the card. Of basic lands any number is legal.
   await expect(builder.locator(".db-status")).toContainText("Ready to play");
-  // An animation that is cancelled, as when its element goes away, rejects `finished`. It is over too.
-  await builder.evaluate((el) => Promise.allSettled(el.getAnimations({ subtree: true }).filter((a) => a.effect.getTiming().iterations < 9).map((a) => a.finished)).then(() => {}));
+  await builder.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).filter((a) => a.effect.getTiming().iterations < 9).map((a) => a.finished.catch(() => {}))));
   const top = () => zone(builder, /^Main deck/).boundingBox().then((box) => box.y), before = await top();
   const limited = pack.decks[0].deck.main.map((row) => pack.cards[row.cardDefId]).find((c) => !c.typeLine.startsWith("Basic ")).name;
   await builder.getByRole("searchbox").fill(limited);

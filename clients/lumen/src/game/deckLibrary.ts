@@ -12,15 +12,20 @@ import { readPack, type Collection } from "./pack";
 /** Keep local edits separate from the immutable pack, and from other databases. */
 export async function deckLibrary(collection: Collection, formats: FormatInfo[], host: Host): Promise<DeckEditor> {
   const { database, pack } = collection;
-  const fingerprint = crypto.subtle
+  const fingerprint = collection.home ??= crypto.subtle
     ? Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", database as Uint8Array<ArrayBuffer>))).join(".")
-    : null;
+    : undefined;
   const key = (id: string) => "lumen.decks.v1." + fingerprint + "." + id;
   const saved = pack.saved ??= new Map<string, DeckListing[]>();
   if (fingerprint) for (const { id } of formats) {
+    const known = saved.get(id);
+    if (known) {
+      for (const d of known) d.unfinished = !(await host.valid(id, [d.deck])) || undefined;
+      continue;
+    }
     try {
       const raw = localStorage.getItem(key(id));
-      if (!raw || saved.has(id)) continue;
+      if (!raw) continue;
       const input = JSON.parse(raw);
       const restored = readPack({ decks: input }).decks;
       const safe: DeckListing[] = [];
@@ -47,17 +52,21 @@ export async function deckLibrary(collection: Collection, formats: FormatInfo[],
   }
   const draftKey = "lumen.draft.v1." + fingerprint;
   let draft: DeckDraft | null = null, table: Promise<CardCatalog> | undefined;
-  if (fingerprint) try {
-    const input = JSON.parse(localStorage.getItem(draftKey) ?? "null");
-    if (input && formats.some((f) => f.id === input.format)) {
-      const [{ name, cover, deck }] = readPack({ decks: [input] }).decks;
-      const localId = saved.get(input.format)?.find((d) => d.localId === input.localId)?.localId;
-      draft = { format: input.format, localId, name, cover, deck };
-    }
-  } catch { /* As above. */ }
+  /** Read when it is first wanted: the deck builder may be open while an update gets ready. */
+  function stored(): DeckDraft | null {
+    if (fingerprint) try {
+      const input = JSON.parse(localStorage.getItem(draftKey) ?? "null");
+      if (input && formats.some((f) => f.id === input.format)) {
+        const [{ name, cover, deck }] = readPack({ decks: [input] }).decks;
+        const localId = saved.get(input.format)?.find((d) => d.localId === input.localId)?.localId;
+        return { format: input.format, localId, name, cover, deck };
+      }
+    } catch { /* As above. */ }
+    return null;
+  }
   return {
     catalog: () => table ??= host.catalog().catch((error) => { table = undefined; throw error; }),
-    draft: () => draft,
+    draft: () => draft ??= stored(),
     keep(next) {
       draft = next;
       if (fingerprint) try {

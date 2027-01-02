@@ -88,8 +88,8 @@ struct FpResult fp_call(struct FpEngine *engine,
                         const uint8_t *data,
                         size_t len);
 
-// Pass raw bytes to registerCardDatabase, beginCardDatabase, deserializeState or loadReplayLog.
-// Encoding selects the result format only.
+// Pass raw bytes to registerCardDatabase, beginCardDatabase, updateCardDatabase,
+// deserializeState or loadReplayLog. Encoding selects the result format only.
 //
 // # Safety
 // Same pointers and lifetimes as fp_call.
@@ -99,7 +99,8 @@ struct FpResult fp_import(struct FpEngine *engine,
                           const uint8_t *data,
                           size_t len);
 
-// Return raw bytes from serializeState or exportReplayLog.
+// Return raw bytes from serializeState or exportReplayLog, or from cardDatabase, which takes no
+// session: pass 0.
 //
 // # Safety
 // Same engine and method requirements as fp_call.

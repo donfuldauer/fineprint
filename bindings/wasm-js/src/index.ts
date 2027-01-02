@@ -295,6 +295,16 @@ export interface ImportOptions {
 }
 export type ImportStepName =
   "VERIFY" | "READ" | "CHECK" | "TRY" | "FINISH" | "DONE";
+export interface UpdateSummary {
+  /** Definitions that took the place of an older one. */
+  replaced: number;
+  /** Cards that the database didn't have. */
+  added: number;
+  /** Definitions that the database had already. */
+  current: number;
+  /** Cards that keep a definition unknown to the update, such as a newer one. */
+  kept: number;
+}
 export interface ImportStep {
   step: ImportStepName;
   /** Bytes in VERIFY, cards in the other steps. */
@@ -303,6 +313,11 @@ export interface ImportStep {
   total: number;
   /** The steps of this import, in order. */
   steps: ImportStepName[];
+  /** What `updateCardDatabase` changed, or null. */
+  update: UpdateSummary | null;
+  /** Only with DONE: cards that this engine can't use as they are in the file. They are
+   * registered by name, `UNSUPPORTED` and without abilities. */
+  setAside: { cardDefId: string; reason: string }[] | null;
   /** Only with DONE. */
   report: (RegistrationReport & { acceptedCount?: number }) | null;
   /** Only with DONE; keep it with the file. Null when the next import must check everything. */
@@ -555,6 +570,18 @@ export class RulesEngine {
   ): ImportStep {
     run(() => parse(this.#raw.bytes("beginCardDatabase", bytes)));
     return this.#call("configureCardDatabase", options);
+  }
+  /**
+   * Puts a card update (`.fpup`) into the database of an import that hasn't begun. With a receipt
+   * the import then checks little more than the changed cards. `pendingCardDatabase` gives the
+   * updated file to keep.
+   */
+  updateCardDatabase(update: Uint8Array): ImportStep {
+    return run(() => parse(this.#raw.bytes("updateCardDatabase", update)));
+  }
+  /** The database of an import that hasn't begun, with its update. */
+  pendingCardDatabase(): Uint8Array {
+    return run(() => this.#raw.export("cardDatabase", 0n));
   }
   /** Works on up to `budget` cards, at least one, and never past the end of a step. */
   continueCardDatabase(budget: number): ImportStep {

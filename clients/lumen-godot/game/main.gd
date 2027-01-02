@@ -16,6 +16,7 @@ const PATIENCE := 3.0
 const FADING := 2.0
 const NOT_KEPT := "These cards are in use, but this device could not keep them. Import them again next time."
 const NOT_OPENED := "Your imported cards could not be opened. Import the files again in Settings."
+const STILL_KEPT := "Your imported cards could not be opened this time. They are still on this device, and the next start tries again."
 const NOT_FORGOTTEN := "The imported cards could not be deleted from this device and may open again next time."
 ## What the player does before new cards come into use.
 const LEAVE_MATCH := "leave the match"
@@ -86,6 +87,7 @@ func _ready() -> void:
 	menus.settings_changed.connect(_change_settings)
 	menus.previewed.connect(_preview)
 	menus.import_requested.connect(import)
+	menus.update_requested.connect(update_cards)
 	menus.import_cancelled.connect(cancel_import)
 	menus.builder_left.connect(func() -> void: if _held != null and menus.importing.waiting == LEAVE_BUILDER: _adopt(_held))
 	menus.restore_requested.connect(restore)
@@ -241,22 +243,40 @@ func _reopen() -> String:
 	loading.end_progress()
 	if kept.cancelled: return ""
 	if kept.problem:
+		print("The imported cards did not open: ", kept.problem)
+		# Cards that aren't damaged may open with another version.
+		if CardStore.intact(): return STILL_KEPT
 		CardStore.forget()
 		return NOT_OPENED
 	collection = kept
-	# A new version of the engine wrote a new one.
-	if kept.receipt != receipt: CardStore.keep(kept)
+	var renewed := kept.receipt != receipt
+	if renewed: CardStore.keep(kept)
 	kept.drop_files()
-	return ""
+	# A new version of the engine wrote a new receipt, and says once what it can't use.
+	return UiWords.aside(kept.aside) if renewed and kept.aside else ""
 
 ## await. Opens card files of the player. The current cards stay in use until all is well, and until the
 ## player has finished what they do with them.
 func import(database: String, decks: String) -> void:
 	if _opening != null: return
+	var next := _begin()
+	await next.open_files(self, database, decks)
+	_end(next)
+
+## await. The same for a card update of the imported cards. Their saved decks stay.
+func update_cards(path: String) -> void:
+	if _opening != null or collection.showcase: return
+	var next := _begin()
+	await next.open_update(self, path)
+	_end(next)
+
+func _begin() -> Collection:
 	var next := Collection.new()
 	_opening = next
 	next.advanced.connect(menus.show_import)
-	await next.open_files(self, database, decks)
+	return next
+
+func _end(next: Collection) -> void:
 	if next.cancelled: return
 	if next.problem:
 		_opening = null
@@ -296,7 +316,8 @@ func _remember(next: Collection) -> void:
 	var kept := CardStore.keep(next)
 	# Otherwise the next start would bring back the cards before these.
 	if not kept: CardStore.forget()
-	menus.import_finished("", "" if kept else NOT_KEPT)
+	if kept and next.changes: menus.import_finished("", "", UiWords.changes(next.changes))
+	else: menus.import_finished("", "" if kept else NOT_KEPT)
 	next.drop_files()
 
 ## Back to the cards of the game, at the next start too.

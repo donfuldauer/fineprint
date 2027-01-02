@@ -1799,8 +1799,10 @@ fn req_ing_008_compiled_database_route_checks_a_chosen_x() {
         let mut e = RulesEngine::new();
         let database = CardDatabaseArtifact::from_bytes(&bytes).expect("reads");
         let report = e.register_card_database(database);
-        assert_eq!(report.rejected.is_empty(), ok, "{report:?}");
-        assert_eq!(e.card_definition("test.device").is_some(), ok);
+        assert!(report.rejected.is_empty(), "{report:?}");
+        let card = e.card_definition("test.device").expect("kept by name");
+        assert_eq!(card.support_status != SupportStatus::Unsupported, ok);
+        assert_eq!(!card.faces[0].abilities.is_empty(), ok);
     }
 }
 

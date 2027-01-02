@@ -36,12 +36,13 @@ func build() -> void:
 		[%StopEndStep, "Stop at end step", "A last chance to act in every turn", "stop_end_step"]]:
 		(row[0] as ToggleRow).setup(row[1], row[2], s.get(row[3]), func(on: bool) -> void: menus.save_settings({row[3]: on}))
 	(%Speed as SlideRow).setup(0.6, 1.6, 0.1, s.speed, func(v: float) -> String: return "%.1f×" % v).changed.connect(func(v: float) -> void: menus.save_settings({"speed": v}))
-	(%InUse as Label).text = "In use: " + state.collection
+	(%Update as FileRow).picked.connect(menus.update_requested.emit)
 	for f: FileRow in [%Database, %DeckList]: f.picked.connect(_ready_to_import.unbind(1))
 	(%Import as UiButton).pressed.connect(func() -> void: menus.import_requested.emit((%Database as FileRow).path, (%DeckList as FileRow).path))
 	(%Cancel as UiButton).pressed.connect(menus.import_cancelled.emit)
 	(%Restore as UiButton).pressed.connect(menus.restore_requested.emit)
 	_ready_to_import()
+	sync()
 	show_import()
 
 ## Of the window, or of the 3D picture on a full screen. The interface is always as sharp as the screen.
@@ -66,12 +67,13 @@ func _ready_to_import() -> void: (%Import as UiButton).disabled = (%Database as 
 func show_import() -> void:
 	var now := menus.importing
 	# The keyboard goes on with what takes the place of the control that had the focus.
-	var moved := UiKit.by_keyboard and get_viewport().gui_get_focus_owner() in ([%Import, %Restore] if now else [%Cancel])
+	var moved := UiKit.by_keyboard and get_viewport().gui_get_focus_owner() in ([%Import, %Restore, %Update] if now else [%Cancel])
 	for part: Control in [%Database, %DeckList, %Import]: part.visible = now == null
+	(%Update as Control).visible = now == null and state.imported
 	(%Progress as Control).visible = now != null
 	(%Restore as UiButton).disabled = now != null
-	if moved: (%Cancel if now else %Database as Control).grab_focus()
-	for pair: Array in [[%Problem, menus.import_problem], [%Kept, menus.import_note]]:
+	if moved: (%Cancel if now else %Update if state.imported else %Database as Control).grab_focus()
+	for pair: Array in [[%Problem, menus.import_problem], [%Kept, menus.import_note], [%News, menus.import_news]]:
 		(pair[0] as Label).text = pair[1]
 		(pair[0] as Control).visible = pair[1] != ""
 	if now == null:
@@ -96,7 +98,11 @@ func show_import() -> void:
 		row.add_child(text)
 		%Steps.add_child(row)
 
-func sync() -> void: (%InUse as Label).text = "In use: " + state.collection
+func sync() -> void:
+	(%InUse as Label).text = "In use: " + state.collection
+	(%Aside as Label).text = UiWords.aside(state.aside)
+	(%Aside as Control).visible = state.aside > 0
+	(%Update as Control).visible = menus.importing == null and state.imported
 
 func fit() -> void:
 	super()

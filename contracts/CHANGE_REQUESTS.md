@@ -6666,3 +6666,12 @@ Change:
 - **PayState:** a provided method `mana_output_labels(player, source, ability_id) -> Vec<String>`, default empty, in the order of the output indices.
 - **Request:** with one label for every output, the payment window asks `CHOOSE_MODES` (one of the labels, such as `W` or `WU`) answered by `SELECT_MODES`; otherwise it asks `CHOOSE_OPTION_OR_VALUE` with a number as before. The engine names its outputs.
 - **Reason:** a bare index does not say which mana it makes, and the same ability asks for its mode by these names outside a payment. A replay that stored the number for such a question is not accepted any more.
+
+## CR-411 — Databases that outlive the engine, and card updates
+Requested by: api host and bindings (REQ-ING-014, REQ-ING-017, REQ-API-002)   Kind: additive   Status: open
+Change:
+- **Reading:** the derived parts of a database's manifest (vocabulary, counts, coverage) no longer have to equal those of the running engine. A card that the engine can't use is set aside alone instead of refusing the file. Files and hashes keep their form.
+- **Card update:** new file `*.fpup`: `FPUP\x01`, the SHA-256 of the rest, a canonical JSON with `replaces` (definition hashes by card) and `evidence`, then the changed definitions as in a database.
+- **Engine API:** `updateCardDatabase(update)` and `pendingCardDatabase()` between `beginCardDatabase` and the first `continueCardDatabase`. An import step has `update` (counts, or null) and, when done, `setAside`.
+- **Tool:** `fineprint-ingest update`.
+- **Reason:** every new engine refused the databases of the one before, so players had to import everything again.

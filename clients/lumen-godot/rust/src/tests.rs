@@ -31,6 +31,14 @@ fn read(extension: &str) -> Vec<u8> {
     let path = format!("{DATA}.{extension}");
     fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}. Run node tools/sync.mjs first."))
 }
+/// A file that `npm run data` in clients/lumen makes for tests alone.
+fn test_file(name: &str) -> Vec<u8> {
+    let path = format!(
+        "{}/../../lumen/tests/data/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
 fn pack() -> Value {
     serde_json::from_slice(&read("json")).unwrap()
 }
@@ -1165,6 +1173,40 @@ fn a_crash_during_an_import_keeps_the_cards_before() {
     host.run(begin(damaged, "")).unwrap();
     host.recover();
     assert!(host.run(Request::Create(duel([true, false]))).is_ok());
+}
+
+/// REQ-ING-017: a card update changes an older database once. A crash later doesn't bring it back.
+#[test]
+fn a_card_update_changes_an_older_database() {
+    let mut host = Durable::new(Arc::default());
+    let data = |reply| match reply {
+        Reply::Data(now) => now,
+        other => panic!("{other:?}"),
+    };
+    let begin = |database| Request::Begin {
+        database,
+        receipt: String::new(),
+    };
+    assert!(host.run(Request::Update(test_file("lumen.fpup"))).is_err());
+    assert!(host.run(Request::Pending).is_err());
+    let changes = |replaced, current| json!({ "replaced": replaced, "added": 0, "current": current, "kept": 0 });
+    host.run(begin(test_file("earlier.fpdb"))).unwrap();
+    assert!(host.run(Request::Update(read("fpdb"))).is_err());
+    let now = data(host.run(Request::Update(test_file("lumen.fpup"))).unwrap());
+    assert_eq!(now["update"], changes(1, 0));
+    let Reply::Bytes(renewed) = host.run(Request::Pending).unwrap() else {
+        panic!("no database");
+    };
+    assert!(renewed != test_file("earlier.fpdb"));
+    let done = data(host.run(Request::Work(Duration::MAX)).unwrap());
+    assert_eq!(done["aside"], 0);
+    assert!(host.run(Request::Pending).is_err());
+    host.recover();
+    assert!(host.run(Request::Create(duel([true, false]))).is_ok());
+    assert!(host.database == renewed);
+    host.run(begin(renewed)).unwrap();
+    let now = data(host.run(Request::Update(test_file("lumen.fpup"))).unwrap());
+    assert_eq!(now["update"], changes(0, 1));
 }
 
 /// REQ-API-002: the thread stops between two pieces when nobody waits any more.

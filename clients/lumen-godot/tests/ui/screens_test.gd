@@ -228,6 +228,22 @@ func _import(menus: Menus) -> void:
 	menus.go("settings")
 	check("import is still there", (menus.find_child("Progress", true, false) as Control).visible)
 	menus.import_finished("A made-up problem", "A made-up note")
+	check("no update for the showcase set", not (menus.find_child("Update", true, false) as Control).visible)
+	menus.state.imported = true
+	menus.state.aside = 1446
+	menus.update_state(menus.state)
+	menus.import_finished("", "", UiWords.changes({"replaced": 1446, "added": 1}))
+	check("import takes updates", (menus.find_child("Update", true, false) as Control).visible and "1,446 cards need a card update" in _words(menus) and "1,446 cards updated, 1 new card added." in _words(menus), _words(menus))
+	for room in ROOMS:
+		root.size = room
+		await settle()
+		inspect("update %s" % room, menus)
+	root.size = ROOMS[0]
+	await settle()
+	menus.state.imported = false
+	menus.state.aside = 0
+	menus.update_state(menus.state)
+	menus.import_finished("A made-up problem", "A made-up note")
 	check("import ends", not (menus.find_child("Progress", true, false) as Control).visible and "A made-up problem" in _words(menus) and "A made-up note" in _words(menus) and not (menus.find_child("Restore", true, false) as Button).disabled)
 
 ## REQ-ING-008. Unread cards of the chosen decks, and the lines on the enlarged card.

@@ -6,6 +6,7 @@
 //! REQ-NFR-004, REQ-TEST-001. No imported or externally downloaded data are used.
 use fineprint_bot::DemoBot;
 use fineprint_core::{
+    api::artifact::CardUpdate,
     api::{CardDatabaseArtifact, GameOverReason, IRulesEngine, MatchConfig, RulesEngine},
     choice::ChoiceResponse,
     format::{DeckSubmission, RULES_BASELINE, preset},
@@ -72,6 +73,10 @@ struct Recruit {
 struct Pack {
     db: Vec<u8>,
     json: Vec<u8>,
+    /// For the tests of both clients: the database with an older definition of one card, and the card
+    /// update that brings it up to date.
+    earlier: Vec<u8>,
+    update: Vec<u8>,
 }
 
 fn text(e: impl ToString) -> String {
@@ -399,6 +404,15 @@ fn formats(all: &Collection, decks: &[Deck], demo: &Value) -> Result<Value, Stri
     Ok(out)
 }
 
+fn earlier(mut build: Build, db: &[u8]) -> Result<(Vec<u8>, Vec<u8>), String> {
+    let card = build.definitions.values_mut().next().ok_or("no cards")?;
+    card.faces[0].name.push_str(" of Old");
+    *card = card.clone().seal().map_err(text)?;
+    let old = artifact::encode(&build, &BTreeMap::new())?;
+    let update = CardUpdate::between(db, &[&old])?.ok_or("nothing to update")?;
+    Ok((old, update))
+}
+
 fn build(dir: &Path) -> Result<Pack, String> {
     let decks: Vec<Deck> = read(dir, "decks.json")?;
     let mut all = load_cards(dir)?;
@@ -417,7 +431,13 @@ fn build(dir: &Path) -> Result<Pack, String> {
         &json!({"formatId":"core-duel","decks":decks,"byFormat":by_format,"cards":all.cards}),
     )
     .map_err(text)?;
-    let pack = Pack { db, json };
+    let (earlier, update) = earlier(all.build, &db)?;
+    let pack = Pack {
+        db,
+        json,
+        earlier,
+        update,
+    };
     pack.check()?;
     Ok(pack)
 }
@@ -489,6 +509,8 @@ impl Pack {
         fs::create_dir_all(dir)
             .and_then(|()| fs::write(dir.join("lumen.fpdb"), &self.db))
             .and_then(|()| fs::write(dir.join("lumen.json"), &self.json))
+            .and_then(|()| fs::write(dir.join("earlier.fpdb"), &self.earlier))
+            .and_then(|()| fs::write(dir.join("lumen.fpup"), &self.update))
             .map_err(|e| format!("{}: {e}", dir.display()))
     }
 }
@@ -539,7 +561,10 @@ fn execute(args: &[String]) -> Result<(), String> {
     }
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/lumen");
     pack.write(&dir)?;
-    println!("Wrote lumen.fpdb and lumen.json in {}", dir.display());
+    println!(
+        "Wrote the card database and its test files in {}",
+        dir.display()
+    );
     Ok(())
 }
 
