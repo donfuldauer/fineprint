@@ -16,8 +16,7 @@ use crate::{
 use fineprint_dsl::card::CardDefinitionDSL;
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     sync::{
         Arc, Mutex,
