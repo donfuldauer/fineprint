@@ -39,7 +39,7 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
     render(next);
   }
   /** What a page is built from. While this stays the same a page only syncs. */
-  const outline = (s: MenuState) => JSON.stringify([s.collection, s.resumable, s.cards.map((c) => c.id), s.decks.map((d) => d.name), s.formats.map((f) => f.id)]);
+  const outline = (s: MenuState) => JSON.stringify([s.collection, s.aside == null, s.resumable, s.cards.map((c) => c.id), s.decks.map((d) => d.name), s.formats.map((f) => f.id)]);
 
   function render(next: MenuScreen) {
     page?.dispose?.();
@@ -533,8 +533,10 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
       if (lost) (p ? cancel : bring.disabled ? update?.input ?? db.input : bring).focus({ preventScroll: true });
     }
     importing();
+    const waiting = el("p", "alert"), sync = ({ aside }: MenuState) => { waiting.textContent = aside ? asideText(aside) : ""; };
+    sync(state);
     return {
-      importing,
+      importing, sync,
       node: shell("settings", "Settings", null, [el("div", "columns",
         el("section", "card lx-glass", el("h2", "", "Sound"), volume("master", "Everything"), volume("music", "Music"), volume("effects", "Effects"), volume("ambience", "Ambience")),
         el("section", "card lx-glass", el("h2", "", "Picture"),
@@ -550,7 +552,7 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
           toggle("Stop on my own spells", s.stopOwnSpell, (v) => saveSettings({ stopOwnSpell: v }), "Lets you answer your own spell or ability"),
           toggle("Stop at end step", s.stopEndStep, (v) => saveSettings({ stopEndStep: v }), "A last chance to act in every turn")),
         el("section", "card lx-glass", el("h2", "", "Collection"), el("p", "lx-hint", "In use: " + state.collection),
-          state.aside ? el("p", "alert", asideText(state.aside)) : null, update?.node ?? null,
+          waiting, update?.node ?? null,
           el("p", "lx-hint", "Import a card database that you built yourself. It stays on this device, is remembered for the next start and is not signed, so use only files you trust."),
           db.node, list.node, panel, el("div", "row", bring, cancel, restore), el("p", "lx-hint", "Going back to the showcase set also forgets the cards you imported."), problem, said))]),
     };

@@ -412,3 +412,26 @@ test("REQ-ING-008, REQ-NFR-003: a late answer for an earlier deck is dropped, an
   await expect(mute).toBeFocused();
   await expect(heading).toHaveAttribute("data-mark", "same");
 });
+
+test("REQ-ING-014, REQ-ING-017: the settings count the cards that wait for an update, and an update takes the note away", async ({ page }) => {
+  await fixture(page);
+  await page.evaluate(() => {
+    const { loadout, settings } = window.saved;
+    window.picked = [];
+    window.menus = window.createMenus(document.body, window.deps, { preview() {}, loadout() {}, settings() {}, updateCollection: (file) => window.picked.push(file.name) });
+    window.state = { loadout, settings, collection: "Fixture", aside: 1446, resumable: false, decks: [], decksFor: () => ({ decks: [], defaults: [] }), formats: [], cards: [] };
+    window.menus.show("settings", window.state);
+  });
+  const note = page.getByText("1,446 cards need a card update for this version of Lumen.");
+  await expect(note).toBeVisible();
+  await page.getByLabel("Card update").setInputFiles({ name: "new.fpup", mimeType: "application/octet-stream", buffer: Buffer.from("x") });
+  expect(await page.evaluate(() => window.picked)).toEqual(["new.fpup"]);
+  await page.evaluate(() => {
+    window.menus.update({ ...window.state, aside: 0 });
+    window.menus.importing(null, "1,446 cards updated.", true);
+  });
+  await expect(note).toHaveCount(0);
+  await expect(page.getByText("1,446 cards updated.")).toBeVisible();
+  await page.evaluate(() => window.menus.update({ ...window.state, collection: "Showcase set", aside: null }));
+  await expect(page.getByLabel("Card update")).toHaveCount(0);
+});
