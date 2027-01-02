@@ -702,12 +702,12 @@ fn req_ing_010a_malformed_granted_keywords_are_found_everywhere() {
     assert!(why.contains("invalid token"), "{why}");
 }
 
-/// REQ-ING-008: a compiled database can't declare a card with a malformed grant usable.
+/// REQ-ING-008, REQ-ING-014: a compiled database can't declare a card with a malformed grant usable.
 #[test]
-fn req_ing_008_database_with_a_malformed_grant_is_refused() {
+fn req_ing_008_malformed_grant_in_a_database_is_set_aside() {
     use crate::api::CardDatabaseArtifact;
     use crate::api::artifact::CompiledDatabase;
-    for (name, accepted) in [("FLYING", 1), ("double-strike", 0)] {
+    for (name, usable) in [("FLYING", true), ("double-strike", false)] {
         let effect = resolved("6", json!({"op":"ADD_KEYWORD","keyword":name}));
         let mut d = card("test.maker", "Artifact", json!([activated("held", effect)]));
         d.source.rules_baseline = crate::format::RULES_BASELINE.into();
@@ -724,7 +724,10 @@ fn req_ing_008_database_with_a_malformed_grant_is_refused() {
         let database = CompiledDatabase::decode(&bytes).expect("decoded");
         let mut e = RulesEngine::new();
         let report = e.register_card_database(CardDatabaseArtifact::Compiled(Box::new(database)));
-        assert_eq!(report.accepted.len(), accepted, "{name}: {report:?}");
+        assert!(report.rejected.is_empty(), "{name}: {report:?}");
+        let card = e.card_definition("test.maker").expect("kept by name");
+        assert_eq!(card.support_status != SupportStatus::Unsupported, usable);
+        assert_eq!(!card.faces[0].abilities.is_empty(), usable, "{name}");
     }
 }
 

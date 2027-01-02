@@ -517,7 +517,7 @@ fn req_api_002_random_inline_strings_never_panic() {
 // Database.
 
 /// Compiles `d`, declared AUTO_PARSED, into a database and registers it on a fresh engine;
-/// returns how many definitions were accepted and rejected.
+/// returns how many cards are usable and how many were set aside without abilities.
 fn load_database(mut d: CardDefinitionDSL) -> (usize, usize) {
     d.source.rules_baseline = RULES_BASELINE.into();
     let d = d.seal().unwrap();
@@ -533,13 +533,20 @@ fn load_database(mut d: CardDefinitionDSL) -> (usize, usize) {
     let database = CompiledDatabase::decode(&bytes).expect("the database decodes");
     let mut engine = RulesEngine::new();
     let report = engine.register_card_database(CardDatabaseArtifact::Compiled(Box::new(database)));
-    (report.accepted.len(), report.rejected.len())
+    assert!(report.rejected.is_empty(), "{report:?}");
+    let card = engine.card_definition(SUBJECT).expect("kept by name");
+    if card.support_status == SupportStatus::Unsupported {
+        assert!(card.faces.iter().all(|f| f.abilities.is_empty()));
+        (0, 1)
+    } else {
+        (1, 0)
+    }
 }
 
-/// REQ-API-002, REQ-ING-008: a compiled database that declares such a card AUTO_PARSED is
-/// rejected, without a panic. A well-formed one is accepted.
+/// REQ-API-002, REQ-ING-008, REQ-ING-014: a compiled database that declares such a card AUTO_PARSED
+/// isn't believed: the card is set aside, without a panic. A well-formed one is accepted.
 #[test]
-fn req_api_002_database_with_malformed_name_is_refused() {
+fn req_api_002_malformed_name_in_a_database_is_set_aside() {
     for shape in [spell, activated, triggered] {
         assert_eq!(load_database(holder(shape(token("x")))), (1, 0), "control");
         for name in MALFORMED {
