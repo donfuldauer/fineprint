@@ -313,6 +313,10 @@ pub(super) fn mode_label(nodes: &[CostAST]) -> String {
         .iter()
         .map(|n| match n {
             CostAST::PayMana { mana } => mana.to_string(),
+            // CR 701.68a. A blight cost says nothing without its number.
+            CostAST::Blight {
+                amount: V::Literal(n),
+            } => format!("Blight {n}"),
             _ => n.name().into(),
         })
         .collect::<Vec<_>>()
@@ -1158,8 +1162,8 @@ impl World {
         rules.filter_map(quality).collect()
     }
 
-    fn payment_values(&self, player: PlayerId, zone: Zone) -> impl Iterator<Item = u64> + '_ {
-        let ids = match zone {
+    fn zone_of(&self, player: PlayerId, zone: Zone) -> Vec<ObjectId> {
+        match zone {
             Zone::Hand => self.zones.contents(ZoneId::Hand(player)),
             Zone::Battlefield => {
                 let mut ids = self.permanents.ids();
@@ -1167,7 +1171,11 @@ impl World {
                 ids
             }
             _ => self.zones.contents(ZoneId::Graveyard(player)),
-        };
+        }
+    }
+
+    fn payment_values(&self, player: PlayerId, zone: Zone) -> impl Iterator<Item = u64> + '_ {
+        let ids = self.zone_of(player, zone);
         ids.into_iter().map(|id| CostHost::mana_value(self, id))
     }
 
@@ -1215,6 +1223,48 @@ impl World {
             .collect()
     }
 
+    /// CR 107.3a, 601.2b. The values of X for which the caster has the card or permanent that the
+    /// one way to pay `req` names by "mana value X". `None` if no such price settles X: there is
+    /// none, there is more than one way to pay, or a mana symbol announces X.
+    pub(super) fn priced_x(
+        &self,
+        req: &CastRequest,
+        modes: &[u32],
+        spec: &CostSpec,
+    ) -> Option<std::collections::BTreeSet<u64>> {
+        if spec.alternative_costs.len() > 1 || !spec.additional_costs.is_empty() {
+            return None;
+        }
+        let (nodes, _) = self.announcement_nodes(req, modes, spec);
+        if symbols(&nodes).any(is_x) {
+            return None;
+        }
+        let prices = nodes.iter().filter_map(|node| {
+            let zone = value_zone(node)?;
+            let (CostAST::Discard { selector, .. }
+            | CostAST::ExileFromZone { selector, .. }
+            | CostAST::Sacrifice { selector, .. }
+            | CostAST::Detach { object: selector }) = node
+            else {
+                return None;
+            };
+            let mut ctx = super::environment::context(req.caster, req.object);
+            let fits = self.zone_of(req.caster, zone).into_iter().filter(|&id| {
+                // CR 601.2h. The spell itself is no card to pay with.
+                let spell = id == req.object && matches!(req.kind, CastKind::Spell { .. });
+                ctx.x = i64::try_from(CostHost::mana_value(self, id)).ok();
+                !spell
+                    && crate::interp::select_objects(self, &ctx, selector)
+                        .is_ok_and(|found| found.items.contains(&id))
+            });
+            Some(
+                fits.map(|id| CostHost::mana_value(self, id))
+                    .collect::<std::collections::BTreeSet<_>>(),
+            )
+        });
+        prices.reduce(|both, next| both.intersection(&next).copied().collect())
+    }
+
     /// The announcement of the costs alone, with the X that one of them has.
     pub(super) fn cost_announcement(&self, req: &CastRequest, modes: &[u32]) -> CostSpec {
         if super::resolve::face_down_cast(req).is_some() {
@@ -1260,6 +1310,12 @@ impl World {
             // Several optional or alternative payments can share this request.
             // The selected combination alone determines the payable amount.
             spec.x_range = Some((0, spec.x_range.map_or(max, |(_, hi)| hi.max(max))));
+        }
+        // Only the values that something can be paid with.
+        if let Some(values) = self.priced_x(req, modes, &spec)
+            && let (Some(&least), Some(&most)) = (values.first(), values.last())
+        {
+            spec.x_range = Some((least, most));
         }
         // CR 107.3b. A free or alternate cast replacing a printed X
         // cannot choose a positive value without an X in the substitute cost.

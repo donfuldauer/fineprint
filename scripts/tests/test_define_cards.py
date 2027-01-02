@@ -154,6 +154,25 @@ class Doubts(unittest.TestCase):
         self.assertTrue(any("no readable card uses op=INVENTED" in d
                             for d in cards.doubts(self.text, other, self.lore)))
 
+    def test_a_left_out_sentence_is_named(self):
+        text = "When ~ enters, you may draw 3. You gain 2 life. (You may not.)"
+        nodes = [ability({"op": "MAY", "body": [draw(3), gain(2)]})]
+        whole = cards.doubts(text, nodes, self.lore, text)
+        self.assertFalse(any("fewer sentences" in d for d in whole), whole)
+        short = cards.doubts(text, nodes, self.lore, "When ~ enters, you may draw 3.")
+        self.assertTrue(any("fewer sentences" in d for d in short), short)
+
+    def test_a_second_other_target_and_a_bound_link_are_named(self):
+        text = "Tap target creature and another target creature."
+        nodes = [ability({"op": "DRAW"})]
+        nodes[0]["targets"] = [{"slot": 0}, {"slot": 1}]
+        self.assertTrue(any('no "previous"' in d for d in cards.doubts(text, nodes, self.lore)))
+        nodes[0]["targets"][1]["previous"] = "DIFFERENT"
+        self.assertFalse(any('no "previous"' in d for d in cards.doubts(text, nodes, self.lore)))
+        nodes[0]["linkIds"] = ["action.linked.exiled.shared.f0a1"]
+        found = cards.doubts(text, nodes, self.lore)
+        self.assertTrue(any("bound to one line" in d for d in found), found)
+
 
 class Rounds(unittest.TestCase):
     """split, review, merge and scan on two invented cards, without the engine."""

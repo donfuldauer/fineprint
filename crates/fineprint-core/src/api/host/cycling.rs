@@ -125,6 +125,11 @@ impl World {
         object.is_some_and(|o| o.zone.kind() == ZoneKind::Library)
     }
 
+    /// Whether `player` may know which card `id` is (REQ-CORE-004).
+    pub(in crate::api) fn identifies(&self, player: PlayerId, id: ObjectId) -> bool {
+        self.play.knowledge.can_identify(&self.zones, player, id) == Ok(true)
+    }
+
     /// CR 702.29c. The object whose "when you cycle this card" abilities trigger now from
     /// whatever zone it is in.
     pub(super) fn just_cycled(&self) -> Option<ObjectId> {

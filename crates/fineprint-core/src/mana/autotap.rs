@@ -718,7 +718,8 @@ pub(crate) fn output_max(count: usize) -> Option<u64> {
 /// only if every activation succeeds and the simulated pool and plan exactly match.
 ///
 /// From the same state, submit the activations in order in one PAY_COSTS, then each requested
-/// output index via CHOOSE_OPTION_OR_VALUE, and finally a plain payment. Pool-only solutions
+/// output index (CHOOSE_MODES if the host labels its outputs, else CHOOSE_OPTION_OR_VALUE), and
+/// finally a plain payment. Pool-only solutions
 /// use a single plain payment, and a zero cost opens no payment window.
 #[must_use]
 pub fn preview_auto_tap_on<S: PayState>(

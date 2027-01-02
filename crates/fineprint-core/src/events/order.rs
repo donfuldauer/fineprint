@@ -490,7 +490,8 @@ pub(crate) fn order_arrivals<E: From<EventError> + From<crate::choice::Interrupt
     let mut libraries: Vec<_> = arrivals.libraries.into_iter().collect();
     libraries.sort_by_key(|((p, _), _)| rank(*p));
     for ((player, destination), entries) in libraries {
-        if entries.len() < 2 {
+        // CR 701.24a. No order to choose if the library is shuffled next.
+        if entries.len() < 2 || choices.shuffled_next.contains(&player) {
             continue;
         }
         let zone = ZoneId::Library(player);

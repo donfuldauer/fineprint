@@ -444,8 +444,27 @@ def learn(catalog):
     return {"known": sorted(nodes), "needs": needs, "calls": calls}
 
 
-def doubts(text, nodes, lore):
-    """Places where a definition doesn't look like its text. Empty is good, not proof."""
+def sentences(text):
+    """How many sentences a line has, without reminders and quoted abilities."""
+    s = re.sub(r'"[^"]*"', "q", re.sub(r"\([^()]*\)", "", text))
+    return sum(1 for part in re.split(r"(?<=[.!?])\s+|\n", s) if part.strip())
+
+
+def slot_lists(x):
+    """Every `targets` array in the nodes."""
+    if isinstance(x, dict):
+        if isinstance(x.get("targets"), list):
+            yield x["targets"]
+        for v in x.values():
+            yield from slot_lists(v)
+    elif isinstance(x, list):
+        for v in x:
+            yield from slot_lists(v)
+
+
+def doubts(text, nodes, lore, words=None):
+    """Places where a definition doesn't look like its text. Empty is good, not proof. `words`
+    is the rewording that the nodes were read from, if they were."""
     g, a = grams(text), atoms(nodes, set())
     out = []
     known = lore["known"]
@@ -478,6 +497,14 @@ def doubts(text, nodes, lore):
         out.append("the text has a target, the definition has none")
     if not asks and '"targets"' in json.dumps(nodes):
         out.append("the definition has a target, the text has none")
+    if words is not None and sentences(words) < sentences(text):
+        out.append("the words have fewer sentences than the text: check that nothing is left out")
+    if re.search(r"\btargets?\b.*\b(?:other|another) (?:[a-z-]+ ){0,2}targets?\b", said, re.S) and any(
+            "previous" not in slot and "SAME_AS" not in json.dumps(slot)
+            for slots in slot_lists(nodes) for slot in slots[1:]):
+        out.append('«another target» after a target, but the later one has no "previous"')
+    if re.search(r'"action\.linked\.exiled\.shared\.[^"]*f\d+a\d+', json.dumps(nodes)):
+        out.append('a linkId bound to one line: write "action.linked.exiled.shared"')
     return out
 
 
@@ -745,7 +772,7 @@ def judge(name, given, ids, lines, lore):
             except (AttributeError, KeyError, TypeError, ValueError) as e:
                 yield i, "FAIL", None, None, [f"malformed answer: {type(e).__name__} {e}"]
                 continue
-            notes = doubts(lines[i]["text"], nodes, lore)
+            notes = doubts(lines[i]["text"], nodes, lore, entry.get("words"))
             state = "OK" if not notes else "DOUBT"
             entry = {**{k: lines[i][k] for k in KEY}, **entry}
             yield i, state, entry, nodes, notes

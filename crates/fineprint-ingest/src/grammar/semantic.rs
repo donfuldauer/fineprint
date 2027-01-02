@@ -1191,10 +1191,16 @@ pub(super) fn compile(
             .filter(|ability| super::group_forms::tallies_settled(text, ability))
             .filter(|ability| super::quantity_forms::settles_x(text, ability))
     };
+    // A reworded line that lost the definition of X must not stand in the way of the next one.
+    let settled = |ability: &AbilityAST| super::quantity_forms::settles_x(text, ability);
     read(text)
-        .or_else(|| super::reword::second_reading(text, read))
-        .or_else(|| super::damage_forms::mark(text).and_then(|text| read(&text)))
-        .or_else(|| super::damage_forms::printed(vocab, id, span, anchor, text))
+        .or_else(|| super::reword::second_reading(text, read).filter(settled))
+        .or_else(|| {
+            super::damage_forms::mark(text)
+                .and_then(|text| read(&text))
+                .filter(settled)
+        })
+        .or_else(|| super::damage_forms::printed(vocab, id, span, anchor, text).filter(settled))
         .or_else(|| super::quantity_forms::other_reading(text, read))
         .or_else(|| super::quantity_forms::symbol_cast(text, read))
         .or_else(|| {

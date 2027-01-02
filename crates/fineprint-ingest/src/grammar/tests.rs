@@ -688,6 +688,15 @@ fn tap_for_a_choice_of_mana() {
             }
         }
     }
+    // A condition is not a limit that the outputs would share: one ability for each.
+    let gated = parse("{T}: Add {W} or {U}. Activate only if you control a basic land.");
+    assert!(gated.fully_parsed());
+    let nodes = json!(gated.abilities[0][0].ast);
+    assert_eq!(nodes.as_array().unwrap().len(), 2);
+    for node in nodes.as_array().unwrap() {
+        assert!(node["activateOnlyIf"].is_object(), "{node}");
+        assert_eq!(node["effect"][0]["op"], "NATIVE_EFFECT");
+    }
     let limited = parse("{T}: Add {U} or {G}. Activate only once each turn.");
     assert!(limited.fully_parsed());
     let nodes = json!(limited.abilities[0][0].ast);

@@ -1147,7 +1147,7 @@ fn expand_fateseal(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError
 // CR 701.62
 // CR 701.62a
 /// MANIFEST_DREAD (CR 701.62a): REMEMBER the top two cards of the controller's library,
-/// LOOK_AT them, CHOOSE_MODE which one to MANIFEST (the upper or the lower), then MOVE the
+/// LOOK_AT them, CHOOSE_FROM them the one to MANIFEST, then MOVE the
 /// looked-at cards still in the library to the GRAVEYARD.
 const MANIFEST_DREAD: ActionMacro = ActionMacro {
     id: "MANIFEST_DREAD",
@@ -1160,44 +1160,40 @@ const MANIFEST_DREAD: ActionMacro = ActionMacro {
 
 /// The memory key of the cards looked at by manifest dread.
 const DREAD_KEY: &str = "action.manifestDread.looked";
+/// The variable bound to the card that is manifested.
+const DREAD_VAR: &str = "$dreadCard";
 
 /// CR 701.62a: look at the top two cards of your library, manifest one of them, then put the
 /// cards you looked at that were not manifested into your graveyard.
 fn expand_manifest_dread(_a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError> {
-    let one_of = |direction| {
-        ObjectSelectorAST::Filter(SelectorFilter {
-            zones: Some(vec![Zone::Library]),
-            count: Some(Box::new(literal(1))),
-            ordering: Some(Ordering {
-                by: OrderKey::ZonePosition,
-                direction,
-            }),
-            predicate: Some(Box::new(PredicateAST::SameAs {
-                reference: remembered(DREAD_KEY),
-            })),
-        })
-    };
-    let manifest = |direction| {
-        vec![Instruction::Manifest {
-            shuffled: false,
-            tapped: false,
-            player: None,
-            objects: one_of(direction),
-        }]
-    };
     Ok(vec![
         remember(DREAD_KEY, top_of_library(&controller(), 2)),
         Instruction::LookAt {
             objects: remembered_in(Zone::Library, DREAD_KEY),
             player: controller(),
         },
-        choose_one(
-            controller(),
-            vec![
-                ("upper", manifest(Direction::Asc)),
-                ("lower", manifest(Direction::Desc)),
-            ],
-        ),
+        Instruction::ChooseFrom {
+            choice: choose_objects(
+                controller(),
+                remembered_in(Zone::Library, DREAD_KEY),
+                literal(1),
+                literal(1),
+            ),
+            bind: DREAD_VAR.to_owned(),
+            body: vec![Instruction::Manifest {
+                shuffled: false,
+                tapped: false,
+                player: None,
+                objects: ObjectSelectorAST::Ref(ReferenceAST::Bound {
+                    var: DREAD_VAR.to_owned(),
+                }),
+            }],
+            pile_chooser: None,
+            each_chooser: None,
+            each: false,
+            also_choose: None,
+            start_with_controller: None,
+        },
         Instruction::Move {
             attached_to: None,
             entry_counters: None,

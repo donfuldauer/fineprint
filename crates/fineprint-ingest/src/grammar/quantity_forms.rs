@@ -164,11 +164,14 @@ pub(super) fn other_reading(
 ) -> Option<AbilityAST> {
     let line = reworded(text);
     let again = |line: &str| read(line).or_else(|| super::reword::second_reading(line, &read));
+    // A reading that leaves X open must not stand in the way of the next one.
+    let settled = |ability: &AbilityAST| settles_x(text, ability);
     (line != text)
         .then(|| again(&line))
         .flatten()
-        .or_else(|| again(&mark(&line)?))
-        .or_else(|| whole_line(&line, read))
+        .filter(settled)
+        .or_else(|| again(&mark(&line)?).filter(settled))
+        .or_else(|| whole_line(&line, read).filter(settled))
         .filter(|ability| !unmarked_mana(ability))
 }
 

@@ -110,6 +110,9 @@ pub struct ChoiceContext<'a> {
     pub(crate) supports_shortcuts: bool,
     pub(crate) shortcut_passes: u64,
     pub(crate) paying_unless: bool,
+    /// CR 701.24a: libraries that the instruction after the one being carried out shuffles, so
+    /// that the order of what goes into them now means nothing.
+    pub(crate) shuffled_next: Vec<fineprint_base::ids::PlayerId>,
     pub(crate) loop_halted: bool,
     pub(crate) plan: Option<crate::turn::TurnScheduler>,
 }
@@ -170,6 +173,7 @@ impl<'a> ChoiceContext<'a> {
             supports_shortcuts: false,
             shortcut_passes: 0,
             paying_unless: false,
+            shuffled_next: Vec::new(),
             loop_halted: false,
             plan: None,
         }
