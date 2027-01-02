@@ -30,7 +30,7 @@ test("REQ-API-002: modes and mana are told in words", () => {
   const text = "Choose two —\n• First.\n• Second.\n• Third.";
   expect(read.modeWords(text, ["a.m0", "a.m2"], [[0, 3], [2, 3]])).toEqual(["First.", "Third."]);
   expect(read.modeWords(text, ["a.m0", "a.m2"], undefined)).toEqual(["Option 1", "Option 3"]);
-  expect(read.modeWords("", ["W", "UR", "UU", "Fly high"], undefined)).toEqual(["{W} White", "{U}{R} Blue and red", "{U}{U} Blue", "Fly high"]);
+  expect(read.modeWords("", ["W", "UR", "UU", "Fly high", "UNTAP", "counters"], undefined)).toEqual(["{W} White", "{U}{R} Blue and red", "{U}{U} Blue", "Fly high", "Untap", "Counters"]);
   expect(["a1.mana.r", "intrinsic:Forest", "token0:W", "a1"].map(read.madeMana)).toEqual(["Add {R}", "Add {G}", "Add {W}", ""]);
 });
 

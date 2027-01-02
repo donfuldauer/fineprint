@@ -38,6 +38,8 @@ export interface Pack {
   cards?: Record<string, CardMeta>;
   /** Device-local additions, never populated from a pack file. */
   saved?: Map<string, DeckListing[]>;
+  /** Printed words of subtypes that the engine knows by other names. Learned from the engine and these cards. */
+  kinds?: Record<string, string>;
   /** Supplied decks that the engine accepts, for formats that do not take them all. */
   fit?: Map<string, DeckListing[]>;
 }
@@ -134,6 +136,20 @@ export function printed(id: string, pack: Pack, loadout?: Loadout): CardFace {
 }
 const defaultStyle = (m: CardMeta): CardStyle => (m.rarity === "mythic" ? "borderless" : "standard");
 
+/** Subtypes of the front of a card, as printed. */
+const printedKinds = (typeLine: string | undefined) => (typeLine ?? "").split(" // ")[0].split("—")[1]?.trim().split(/\s+/).filter(Boolean) ?? [];
+/** A few cards that together show every printed subtype, those with the fewest first. */
+export function kindSamples(pack: Pack): Record<string, string[]> {
+  const samples: Record<string, string[]> = {}, seen = new Set<string>();
+  const all = Object.entries(pack.cards ?? {}).map(([id, m]) => [id, printedKinds(m.typeLine)] as const).filter(([, kinds]) => kinds.length);
+  for (const [id, kinds] of all.sort((a, b) => a[1].length - b[1].length)) {
+    if (kinds.every((k) => seen.has(k))) continue;
+    for (const k of kinds) seen.add(k);
+    samples[id] = [...kinds];
+  }
+  return samples;
+}
+
 /** Current face of a visible object. Null while its identity is hidden. */
 export function faceOf(view: CardView, pack: Pack, loadout?: Loadout): CardFace | null {
   const c = view.evaluatedCharacteristics;
@@ -148,7 +164,7 @@ export function faceOf(view: CardView, pack: Pack, loadout?: Loadout): CardFace 
   // A card that shows its other side reads as that side.
   const side = shownSide(base.name, base.text, (c as { name?: string | null }).name ?? undefined);
   const turned = side.name !== base.name && !base.name.startsWith(side.name + " // ");
-  const line = [[...supertypes, ...types.map((t) => t[0] + t.slice(1).toLowerCase())].join(" "), subtypes.join(" ")].filter(Boolean).join(" — ");
+  const line = [[...supertypes, ...types.map((t) => t[0] + t.slice(1).toLowerCase())].join(" "), subtypes.map((s) => pack.kinds?.[s] ?? s).join(" ")].filter(Boolean).join(" — ");
   return {
     ...base,
     // A token that an effect defines isn't in the pack, and its id is only a hash.

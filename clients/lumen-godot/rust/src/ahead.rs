@@ -104,6 +104,7 @@ impl<H: Host> Ahead<H> {
                 | Request::Begin { .. }
                 | Request::Work(_)
                 | Request::Gaps(_)
+                | Request::Kinds(_)
                 | Request::Catalog
                 | Request::Legal(_)
                 | Request::Preferences(_)

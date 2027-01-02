@@ -28,8 +28,11 @@ const COLOR_NAMES := {"W": "white", "U": "blue", "B": "black", "R": "red", "G": 
 ## How a line begins that holds an ability of this kind.
 static var _shapes := {
 	"ACTIVATED": RegEx.create_from_string("^[^.\"]*:"),
-	"TRIGGERED": RegEx.create_from_string("(?i)^(?:[^.:—]*— ?)?(?:when|whenever|at)\\b"),
+	# "II, III — " starts the chapters of a story, which trigger too.
+	"TRIGGERED": RegEx.create_from_string("(?i)^(?:(?:[^.:—]*— ?)?(?:when|whenever|at)\\b|[IVX]+(?:, [IVX]+)* — )"),
 }
+
+static var _bullet := RegEx.create_from_string("^(?:•|\\+ (?:\\{[^{}]+\\})+ —)\\s*")
 
 ## Reads "object 5 ability a1 with x=player 2" as { source, ability, about }, or {} when the text is
 ## something else. The ids are "OBJ_n" and "PLAYER_n", and "" stands for a card that stays hidden.
@@ -89,16 +92,16 @@ static func _span(a: Dictionary) -> Vector2i:
 	return Vector2i(int(s[0]), int(s[1])) if s is Array and s.size() == 2 and (s[0] is int or s[0] is float) and (s[1] is int or s[1] is float) else Vector2i(-1, -1)
 
 ## The words of the chosen modes of a card. Each is [place in its list, length of the list]. The words
-## stand behind bullets. Without exactly one list of that length only the number is certain.
+## stand behind bullets, or behind a plus and a price. Without exactly one list of that length only the number is certain.
 static func chosen_modes(text: String, places: Array) -> PackedStringArray:
 	var lists: Array[PackedStringArray] = []
 	var open := false
 	for raw in text.split("\n"):
 		var line := raw.strip_edges()
-		var bullet := line.begins_with("•")
+		var bullet := _bullet.search(line)
 		if bullet and not open: lists.append(PackedStringArray())
-		if bullet: lists[-1].append(line.trim_prefix("•").strip_edges())
-		open = bullet
+		if bullet: lists[-1].append(line.substr(bullet.get_end()))
+		open = bullet != null
 	var out := PackedStringArray()
 	for place: Array in places:
 		var at := int(place[0])
@@ -167,7 +170,8 @@ static func mode_words(text: String, labels: Array, places: Array, at: int) -> S
 		for c in label.split(""): if COLOR_NAMES[c] not in named: named.append(COLOR_NAMES[c])
 		return "{" + "}{".join(label.split("")) + "} " + upper(" and ".join(named))
 	var id := _mode_id.search(label)
-	if id == null: return label
+	# "TAP" and "counters" are words of the engine.
+	if id == null: return upper(label.to_lower().replace("_", " ") if label == label.to_upper() else label)
 	return chosen_modes(text, places)[at] if places.size() == labels.size() else "Option %d" % (id.get_string(1).to_int() + 1)
 
 ## The lines that say how a card enters.

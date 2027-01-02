@@ -16,17 +16,21 @@ var _only := false
 func _build() -> void:
 	var range_x: Variant = payload.get("xRange")
 	_only = not range_x and payload.alternativeCosts.is_empty() and payload.symbolSlots.is_empty() and payload.harmonizeCandidates.is_empty() and payload.additionalCosts.size() == 1
-	title("Choose X" if range_x and payload.alternativeCosts.is_empty() and payload.additionalCosts.is_empty()
-		else "Pay the extra cost?" if _only else "How do you want to pay?" if payload.alternativeCosts else "Set the cost")
-	origin()
 	# The panel starts from the engine's own answer: some casts need one of the other costs.
 	var own: Variant = q.get("defaultOnTimeout")
 	var start: Dictionary = own.get("configureCosts", {}) if own is Dictionary else {}
 	_alternative = start.get("alternative")
+	# A cast that was started for another cost has no way back to the regular one.
+	var regular := ["Regular cost"] if _alternative == null else []
+	var skip := regular.size()
+	var ways: int = payload.alternativeCosts.size() + skip if payload.alternativeCosts else 0
+	title("Choose X" if range_x and ways < 2 and payload.additionalCosts.is_empty()
+		else "Pay the extra cost?" if _only else "How do you want to pay?" if ways > 1 else "Set the cost")
+	origin()
 	_harmonize = start.get("harmonize")
 	_added = Selection.new(range(payload.additionalCosts.size()), 0, payload.additionalCosts.size())
 	_added.chosen.assign(start.get("additional", []))
-	if payload.alternativeCosts: _single("Pay with", ["Regular cost"] + payload.alternativeCosts.map(func(c: String) -> String: return cost_lines(c)[0]), [], 0 if _alternative == null else _alternative + 1, func(i: int) -> void: _alternative = i - 1 if i else null)
+	if ways > 1: _single("Pay with", regular + payload.alternativeCosts.map(func(c: String) -> String: return cost_lines(c)[0]), [], 0 if _alternative == null else _alternative, func(i: int) -> void: _alternative = null if i < skip else i - skip)
 	var plain: Array[int] = []
 	for i: int in payload.additionalCosts.size():
 		var both := cost_lines(payload.additionalCosts[i])

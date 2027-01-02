@@ -29,6 +29,11 @@ export function freeTap(definition: unknown, offered: string): boolean {
   const a = (partOf(definition, offered) ?? partOf(definition, offered.replace(/\.mana\.[a-z]+$/, ""))) as { cost?: { cost?: string }[]; effect?: unknown } | null;
   return !!a && Array.isArray(a.cost) && a.cost.length === 1 && a.cost[0]?.cost === "TAP_SOURCE" && onlyMana(a.effect);
 }
+/** Parts of one sentence about how a card enters. They don't meddle with each other, so their order decides nothing. */
+export function sameEntry(event: string, labels: readonly string[]): boolean {
+  const of = labels.map((l) => /^\d+:f\d+a\d+(?=\.|$)/.exec(l)?.[0]);
+  return event === "ZONE_CHANGE" && of.every((o) => o && o === of[0]);
+}
 /** Which choice of triggers has only one outcome: the same ability of copies of one card, about nothing else. */
 export function sameTriggers(labels: readonly string[], card: (id: string) => string | undefined): boolean {
   const read = labels.map((l) => /^object (\d+) ability (\S+)$/.exec(l));
