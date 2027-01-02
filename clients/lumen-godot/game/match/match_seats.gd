@@ -6,6 +6,8 @@ extends Resource
 ## Names, sleeves and animals of the computer players. Edit game/match/seats.tres.
 
 @export var rivals: PackedStringArray
+## The usual portrait of each of them.
+@export var faces: PackedStringArray
 ## Deck id to sleeve, companion and home of the computer player who holds that deck.
 @export var sleeves: Dictionary[String, String] = {}
 @export var companions: Dictionary[String, String] = {}
@@ -19,6 +21,7 @@ func assign(ids: Array[String], setup: UiTypes.MatchSetup, series: MatchSeries, 
 	var people := setup.seats.filter(func(s: UiTypes.SeatSetup) -> bool: return s.human).size()
 	# The low bits of the seed, which are the same for a negative number.
 	var rival := (series.seed & 0xffff) % rivals.size()
+	var worn := PackedStringArray([loadout.avatar] if people == 1 else [])
 	for i in ids.size():
 		var seat := MatchState.Seat.new()
 		seat.id = ids[i]
@@ -29,8 +32,10 @@ func assign(ids: Array[String], setup: UiTypes.MatchSetup, series: MatchSeries, 
 			seat.sleeve = loadout.sleeve
 		else:
 			seat.name = "Player %d" % (i + 1) if seat.human else rivals[rival % rivals.size()]
+			# Imported decks have no face of their own.
+			seat.avatar = Portraits.pick_free([decks[i].hero, "" if seat.human else faces[rival % faces.size()]], worn)
+			worn.append(seat.avatar)
 			rival += int(not seat.human)
-			seat.avatar = decks[i].hero
 			seat.sleeve = sleeves.get(decks[i].id, other_sleeves[i % other_sleeves.size()])
 		out.append(seat)
 	return out

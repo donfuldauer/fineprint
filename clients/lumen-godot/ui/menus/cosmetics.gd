@@ -39,16 +39,10 @@ func build() -> void:
 
 func _ware(label: String, note := "") -> Ware: return (WARE.instantiate() as Ware).fill(label, note)
 
-## The heroes of the decks and the rare creatures.
 func _portraits() -> void:
-	var names: Dictionary[String, String] = {}
-	for d in state.decks:
-		if d.hero == "" or d.hero in names: continue
-		var at := state.cards.find_custom(func(c: CardFace) -> bool: return c.art == d.hero)
-		names[d.hero] = state.cards[at].name if at >= 0 else d.name
-	for c in state.cards: if "LAND" not in c.types and c.rarity in ["mythic", "rare"] and "CREATURE" in c.types and c.art not in names: names[c.art] = c.name
+	var names := Portraits.names()
 	var wares: Array[Ware] = []
-	for slug: String in names: wares.append(_ware(names[slug].get_slice(",", 0)).shaped(1.0, 80.0, true).with_art(slug))
+	for id: String in names: wares.append(_ware(names[id]).shaped(1.0, 80.0, true).with_portrait(id))
 	_group(%Portraits, wares, names.keys(), "avatar", func(_v: Variant) -> void: pass)
 
 func _group(box: WareGroup, wares: Array[Ware], ids: Array, field: String, then: Callable) -> void:

@@ -28,9 +28,8 @@ static func lead(into: PanelContainer, face: CardFace, icon_name: String, large 
 		into.add_child(CardPicture.new(face).crop(into.custom_minimum_size))
 		_rim(into)
 	elif avatar:
-		var picture := ArtPicture.new().portrait()
+		var picture := ArtPicture.new().portrait(avatar)
 		picture.radius = 4.0
-		picture.slug = avatar
 		into.add_child(picture)
 		_rim(into)
 	elif icon_name:

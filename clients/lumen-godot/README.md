@@ -173,6 +173,7 @@ Replace the file, keep its name, and Godot imports it again. No code changes.
 | A sound or music | The `.ogg` in `audio/`. The mix is `audio/bus_layout.tres` |
 | The look of the interface | `ui/theme.tres`, icons in `ui/icons` |
 | A card picture | `clients/lumen/public/art`, then `node tools/sync.mjs`. Both versions use it |
+| The portraits to choose from | `clients/lumen/src/portraits.json`, then `node tools/portraits.mjs` there and `node tools/sync.mjs` here. Both versions use it |
 | The app icon | `app/icon.svg`, then `godot --headless --path . --script res://tools/icons.gd` |
 
 Models and sounds were exported from the web version, see [tools/export](tools/export/README.md).

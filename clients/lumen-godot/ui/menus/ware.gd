@@ -37,9 +37,8 @@ func with_texture(texture: Texture2D) -> Ware:
 	(%Picture as ArtPicture).focus = Vector2(0.5, 0.5)
 	return self
 
-func with_art(slug: String) -> Ware:
-	(%Picture as ArtPicture).slug = slug
-	(%Picture as ArtPicture).portrait()
+func with_portrait(id: String) -> Ware:
+	(%Picture as ArtPicture).portrait(id)
 	return self
 
 ## A token in one color with an icon.

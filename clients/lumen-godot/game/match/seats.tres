@@ -5,6 +5,7 @@
 [resource]
 script = ExtResource("1")
 rivals = PackedStringArray("Marrowquill", "Sable Finch", "Old Tamsin", "Brackwater", "Ysolt", "Corvane", "Hesper", "Dunmark")
+faces = PackedStringArray("doctor_quill", "midnight_cat", "toadstool_sage", "tide_singer", "frost_regent", "archivist_owl", "star_reader", "ash_smith")
 sleeves = Dictionary[String, String]({
 "meridian": "prism",
 "neon": "static",

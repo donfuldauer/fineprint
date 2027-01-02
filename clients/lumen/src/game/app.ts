@@ -11,6 +11,7 @@ import { COMPANIONS } from "../companions/index";
 import type { BattlefieldId, CardFace, CardObject, Cards, CompanionId, QualityTier, SleeveId, Sound, StageEvent, Vfx } from "../contracts";
 import { connect, type Host } from "../host/client";
 import type { Frame, Preferences } from "../host/protocol";
+import { faceArt, freePortrait } from "../portraits";
 import { Stage } from "../stage/stage";
 import { guessTier } from "../stage/quality";
 import { createDecision, createHud, createMenus } from "../ui/index";
@@ -35,6 +36,8 @@ import { isTall } from "./layout";
 import { menuPose, tablePose, World } from "./world";
 
 const RIVALS = ["Marrowquill", "Sable Finch", "Old Tamsin", "Brackwater", "Ysolt", "Corvane", "Hesper", "Dunmark"];
+/** The usual face of each of them. */
+const RIVAL_FACES = ["doctor_quill", "midnight_cat", "toadstool_sage", "tide_singer", "frost_regent", "archivist_owl", "star_reader", "ash_smith"];
 const RIVAL_SLEEVE: Record<string, SleeveId> = { ziggurat: "gilded", vesper: "umbral", neon: "static", meridian: "prism" };
 const RIVAL_PET: Record<string, CompanionId> = { ziggurat: "tock", vesper: "umbra", neon: "pip", meridian: "ember" };
 const MAX_DATABASE = 256 * 1024 * 1024;
@@ -520,11 +523,15 @@ export class App {
     const lives = new Map<string, number>();
     const names = new Map<string, string>(), avatars = new Map<string, string>(), sleeves = new Map<string, SleeveId>();
     let rival = Number(BigInt.asUintN(16, series.seed)) % RIVALS.length;
+    const worn = new Set(solo ? [this.loadout.avatar] : []);
     ids.forEach((id, i) => {
       const deck = decksUsed[i];
       const mine = id === solo;
+      // Imported decks have no face of their own.
+      const face = mine ? this.loadout.avatar : freePortrait([deck.hero, humans.has(id) ? undefined : RIVAL_FACES[rival % RIVAL_FACES.length]], worn);
+      worn.add(face);
       names.set(id, mine ? this.loadout.name : humans.has(id) ? `Player ${i + 1}` : RIVALS[rival++ % RIVALS.length]);
-      avatars.set(id, mine ? this.loadout.avatar : deck.hero ?? "");
+      avatars.set(id, face);
       sleeves.set(id, mine ? this.loadout.sleeve : RIVAL_SLEEVE[deck.id ?? ""] ?? SLEEVES[i % SLEEVES.length].id);
     });
     const lead = decksUsed[Math.max(0, ids.indexOf(solo ?? ""))];
@@ -701,7 +708,7 @@ export class App {
     const { view } = frame;
     const context: DecisionContext = {
       label: (id) => this.label(id), face: (id) => this.face(id), portrait: this.deps.portrait, manaGlyph, sound: this.sound,
-      avatar: (id) => { const art = match.avatars.get(id); return art ? this.deps.artUrl(art) : null; },
+      avatar: (id) => { const art = faceArt(match.avatars.get(id) ?? ""); return art ? this.deps.artUrl(art) : null; },
       onTable: (id) => match.frame!.view.zones.battlefield.some((c) => c.objectId === id),
       ability: (object, id) => this.ability(object, id), legal: (answer) => match.host.legal(answer),
       canMulligan: q.choiceType === "MULLIGAN_DECISION", casting: frame.casting ? this.label(frame.casting) : null,

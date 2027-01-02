@@ -28,10 +28,9 @@ func _init() -> void:
 	mouse_filter = MOUSE_FILTER_IGNORE
 	material = preload("res://ui/materials/art_picture.tres")
 
-## The round portrait of a player: closer on the face.
-func portrait() -> ArtPicture:
-	focus = Vector2(0.5, 0.3)
-	zoom = 1.25
+## The round portrait of a player.
+func portrait(id: String) -> ArtPicture:
+	slug = Portraits.art(id)
 	radius = 9999
 	return self
 

@@ -55,7 +55,7 @@ export interface Loadout {
   name: string;
   battlefield: BattlefieldId | "auto";
   companion: CompanionId | null;
-  /** Art slug used as portrait. */
+  /** Id of a portrait, see portraits.ts. */
   avatar: string;
   sleeve: SleeveId;
   /** Per card id: chosen treatment. Missing means "standard". */

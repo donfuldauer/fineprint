@@ -7,7 +7,8 @@
 Every picture in Lumen is a small GLSL scene, ray marched in headless Chromium and then put through
 a painter's pass (edge-keeping smoothing, visible strokes, ink accents, bloom, grade, canvas).
 One file per picture: `art/<plane>/<slug>.glsl`, where `<plane>` is `ziggurat`, `vesper`, `neon`,
-`meridian` or `lands`. Tokens live in the folder of their deck.
+`meridian`, `lands` or `portraits`. Tokens live in the folder of their deck. `portraits` holds faces that
+players can choose and that belong to no card: add them to `src/portraits.json` and run `node tools/portraits.mjs`.
 
 ```sh
 node tools/bake.mjs ixaru --preview /tmp/me                      # 320 x 448 PNG, seconds

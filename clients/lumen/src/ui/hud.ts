@@ -4,7 +4,7 @@
 
 import type { CardFace } from "../contracts";
 import type { Decision, Hud, HudHandlers, HudState, SeatState, StackItem, UiDeps, ZoneName } from "./contract";
-import { artwork, attrs, button, byKeyboard, dismiss, el, hue, iconButton, modal, picture, plural, rich, sounds, still, toggle, words } from "./dom";
+import { attrs, button, byKeyboard, dismiss, el, hue, iconButton, modal, picture, playerFace, plural, rich, sounds, still, toggle, words } from "./dom";
 import { icon, type IconName } from "./icons";
 import { ask, showDetail, showZone } from "./sheets";
 import { showSideboard } from "./sideboard";
@@ -61,7 +61,7 @@ class Plate {
     this.face.setAttribute("aria-label", `${s.name}, ${s.life} life${s.lost ? ", out of the game" : s.active ? ", taking their turn" : ""}`);
     if (s.avatar !== this.avatar) {
       this.avatar = s.avatar;
-      this.face.children[1].replaceChildren(artwork(this.deps.artUrl(s.avatar), "avatar"));
+      this.face.children[1].replaceChildren(playerFace(this.deps.artUrl, s.avatar));
     }
     for (const [key, node] of this.zones) {
       const n = s[key as "hand" | ZoneName], label = node.title.toLowerCase();

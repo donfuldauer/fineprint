@@ -187,6 +187,11 @@ white is nearest. The focus of the picture sits in the upper 60% (centre about 5
 top), because a full card covers the lower part with its text and a tile crops to the square
 from 6% to 77% of the height. Edges must survive a 4% parallax shift.
 
+`src/portraits.json` lists the faces that players can wear. They come from illustrations of cards and from the
+paintings in `art/portraits`, which belong to no card. `focus` and `zoom` say which part the circle shows, and
+`node tools/portraits.mjs` cuts it out to `public/art/face_<id>.webp`, 320 x 320. The list does not depend on
+the loaded cards. Both versions use it.
+
 ## Ownership
 
 | Path | Module |

@@ -216,7 +216,8 @@ fn req_dsl_014_every_cited_rule_exists_in_the_cr_text() {
     let reg = KeywordRegistry::with_all();
     let mut missing = Vec::new();
     let mut check = |owner: &str, rule: &str| {
-        if !numbers.contains(rule) {
+        // A keyword of docs/EXT-DIGITAL.md: the CR doesn't have it.
+        if rule != fineprint_dsl::vocab::EXTENSION_REF && !numbers.contains(rule) {
             missing.push(format!("{owner}: {rule}"));
         }
     };
