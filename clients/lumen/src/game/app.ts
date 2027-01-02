@@ -356,7 +356,7 @@ export class App {
     signal.throwIfAborted();
     if (now.showcase || !kept) throw new Error("This device did not keep your cards, so they cannot be updated. Import the whole database instead.");
     const collection: Collection = {
-      ...now, pack: { ...now.pack, fit: undefined }, database: kept.database, receipt: kept.receipt, update: new Uint8Array(bytes), changes: undefined,
+      ...now, pack: { ...now.pack, fit: undefined, kinds: undefined }, database: kept.database, receipt: kept.receipt, update: new Uint8Array(bytes), changes: undefined,
     };
     return { collection, kept };
   }
